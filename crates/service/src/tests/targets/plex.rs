@@ -6,26 +6,23 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const LIBRARIES: &str = "GET /plex/library/sections";
 const SCAN: &str = "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FShow";
+const TRASH_LIST: &str =
+    "GET /plex/library/sections/1/all?type=4&trash=1&X-Plex-Container-Start=0&X-Plex-Container-Size=101";
 const TRASH: &str = "PUT /plex/library/sections/1/emptyTrash";
 
-fn libraries(refreshing: Value) -> Value {
+fn libraries() -> Value {
     json!({"MediaContainer": {"Directory": [
-        {"title": "TV", "key": "1", "refreshing": refreshing, "scannedAt": 100,
-         "Location": [{"path": "/media"}]},
-        {"title": "Movies", "key": "2", "refreshing": false, "scannedAt": 100,
-         "Location": [{"path": "/other"}]}
+        {"title": "TV", "key": "1", "type": "show", "Location": [{"path": "/media"}]},
+        {"title": "Movies", "key": "2", "type": "movie", "Location": [{"path": "/other"}]}
     ]}})
 }
 
-fn scanned_libraries() -> Value {
-    let mut result = libraries(json!(false));
-    for library in result["MediaContainer"]["Directory"]
-        .as_array_mut()
-        .unwrap()
-    {
-        library["scannedAt"] = json!(101);
-    }
-    result
+fn trash(size: usize) -> Value {
+    json!({"MediaContainer": {"size": size}})
+}
+
+fn trash_on() -> Value {
+    json!({"empty_trash": true})
 }
 
 fn event(id: &str) -> ScanEvent {
@@ -50,18 +47,9 @@ fn event(id: &str) -> ScanEvent {
 }
 
 async fn process(
-    empty_trash: Option<bool>,
+    options: Value,
     events: &[&ScanEvent],
     responses: Vec<(&'static str, u16, Value)>,
-) -> Vec<String> {
-    process_with_optional_responses(empty_trash, events, responses, false).await
-}
-
-async fn process_with_optional_responses(
-    empty_trash: Option<bool>,
-    events: &[&ScanEvent],
-    responses: Vec<(&'static str, u16, Value)>,
-    allow_unused: bool,
 ) -> Vec<String> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/plex/", listener.local_addr().unwrap());
@@ -111,33 +99,27 @@ async fn process_with_optional_responses(
         "rewrite": {"from": "/downloads", "to": "/media"},
         "request": {"timeout": 1, "headers": {"X-Test": "custom"}}
     });
-    if let Some(enabled) = empty_trash {
-        config["empty_trash"] = json!(enabled);
-    }
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(options.as_object().unwrap().clone());
     let plex: Plex = serde_json::from_value(config).unwrap();
     let result = plex.process(events).await.unwrap();
     server.abort();
     let requests = requests.lock().unwrap();
-    if allow_unused {
-        assert!(expected.starts_with(&requests));
-    } else {
-        assert_eq!(*requests, expected);
-    }
+    assert_eq!(*requests, expected);
     result
 }
 
 #[tokio::test]
 async fn empty_trash_is_opt_in() {
-    for enabled in [None, Some(false)] {
+    for options in [json!({}), json!({"empty_trash": false})] {
         let ev = event("one");
         assert_eq!(
             process(
-                enabled,
+                options,
                 &[&ev],
-                vec![
-                    (LIBRARIES, 200, libraries(json!(false))),
-                    (SCAN, 200, json!({})),
-                ]
+                vec![(LIBRARIES, 200, libraries()), (SCAN, 200, json!({}))]
             )
             .await,
             vec!["one"]
@@ -150,14 +132,13 @@ async fn empties_only_scanned_library_once_after_batch_finishes_scanning() {
     let first = event("one");
     let second = event("two");
     let mut result = process(
-        Some(true),
+        trash_on(),
         &[&first, &second],
         vec![
-            (LIBRARIES, 200, libraries(json!(false))),
+            (LIBRARIES, 200, libraries()),
             (SCAN, 200, json!({})),
             (SCAN, 200, json!({})),
-            (LIBRARIES, 200, libraries(json!(true))),
-            (LIBRARIES, 200, libraries(json!(false))),
+            (TRASH_LIST, 200, trash(2)),
             (TRASH, 200, json!({})),
         ],
     )
@@ -167,17 +148,86 @@ async fn empties_only_scanned_library_once_after_batch_finishes_scanning() {
 }
 
 #[tokio::test]
+async fn waits_for_deleted_file_to_reach_trash() {
+    let ev = event("one");
+    assert_eq!(
+        process(
+            trash_on(),
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (SCAN, 200, json!({})),
+                (TRASH_LIST, 200, trash(0)),
+                (TRASH_LIST, 200, trash(1)),
+                (TRASH, 200, json!({})),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
+}
+
+#[tokio::test]
+async fn empty_trash_skips_cleanup_without_retrying() {
+    let ev = event("one");
+    let mut responses = vec![(LIBRARIES, 200, libraries()), (SCAN, 200, json!({}))];
+    responses.extend((0..5).map(|_| (TRASH_LIST, 200, trash(0))));
+
+    assert_eq!(process(trash_on(), &[&ev], responses).await, vec!["one"]);
+}
+
+#[tokio::test]
+async fn empties_trash_only_up_to_max_items() {
+    const SMALL_LIST: &str =
+        "GET /plex/library/sections/1/all?type=4&trash=1&X-Plex-Container-Start=0&X-Plex-Container-Size=3";
+    let options = json!({"empty_trash": true, "empty_trash_max_items": 2});
+    let ev = event("one");
+
+    assert_eq!(
+        process(
+            options.clone(),
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (SCAN, 200, json!({})),
+                (SMALL_LIST, 200, trash(2)),
+                (TRASH, 200, json!({})),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
+    assert_eq!(
+        process(
+            options,
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (SCAN, 200, json!({})),
+                (
+                    SMALL_LIST,
+                    200,
+                    json!({"MediaContainer": {"size": 3, "totalSize": 40}})
+                ),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
+}
+
+#[tokio::test]
 async fn cleanup_failure_leaves_all_affected_events_retryable() {
     let first = event("one");
     let second = event("two");
     assert!(process(
-        Some(true),
+        trash_on(),
         &[&first, &second],
         vec![
-            (LIBRARIES, 200, libraries(json!(false))),
+            (LIBRARIES, 200, libraries()),
             (SCAN, 200, json!({})),
             (SCAN, 200, json!({})),
-            (LIBRARIES, 200, scanned_libraries()),
+            (TRASH_LIST, 200, trash(1)),
             (TRASH, 500, json!({})),
         ]
     )
@@ -186,56 +236,39 @@ async fn cleanup_failure_leaves_all_affected_events_retryable() {
 }
 
 #[tokio::test]
-async fn waits_for_queued_scan_to_start_before_emptying_trash() {
-    let ev = event("one");
-    assert_eq!(
-        process(
-            Some(true),
+async fn unreadable_trash_prevents_cleanup_and_success() {
+    for (status, body) in [
+        (500, json!({})),
+        (200, json!({})),
+        (200, json!({"MediaContainer": {}})),
+    ] {
+        let ev = event("one");
+        assert!(process(
+            trash_on(),
             &[&ev],
             vec![
-                (LIBRARIES, 200, libraries(json!(false))),
+                (LIBRARIES, 200, libraries()),
                 (SCAN, 200, json!({})),
-                (LIBRARIES, 200, libraries(json!(false))),
-                (LIBRARIES, 200, libraries(json!(true))),
-                (LIBRARIES, 200, scanned_libraries()),
-                (TRASH, 200, json!({})),
+                (TRASH_LIST, status, body),
             ]
         )
-        .await,
-        vec!["one"]
-    );
+        .await
+        .is_empty());
+    }
 }
 
 #[tokio::test]
-async fn recognizes_scan_that_finishes_between_polls() {
+async fn unsupported_library_type_skips_cleanup_without_retrying() {
+    let mut photos = libraries();
+    photos["MediaContainer"]["Directory"][0]["type"] = json!("photo");
     let ev = event("one");
     assert_eq!(
         process(
-            Some(true),
+            trash_on(),
             &[&ev],
-            vec![
-                (LIBRARIES, 200, libraries(json!(false))),
-                (SCAN, 200, json!({})),
-                (LIBRARIES, 200, scanned_libraries()),
-                (TRASH, 200, json!({})),
-            ]
+            vec![(LIBRARIES, 200, photos), (SCAN, 200, json!({}))]
         )
         .await,
-        vec!["one"]
-    );
-}
-
-#[tokio::test]
-async fn undetected_scan_skips_cleanup_without_retrying() {
-    let ev = event("one");
-    let mut responses = vec![
-        (LIBRARIES, 200, libraries(json!(false))),
-        (SCAN, 200, json!({})),
-    ];
-    responses.extend((0..6).map(|_| (LIBRARIES, 200, libraries(json!(false)))));
-
-    assert_eq!(
-        process_with_optional_responses(Some(true), &[&ev], responses, true).await,
         vec!["one"]
     );
 }
@@ -244,12 +277,9 @@ async fn undetected_scan_skips_cleanup_without_retrying() {
 async fn failed_scan_prevents_library_cleanup() {
     let ev = event("one");
     assert!(process(
-        Some(true),
+        trash_on(),
         &[&ev],
-        vec![
-            (LIBRARIES, 200, libraries(json!(false))),
-            (SCAN, 500, json!({})),
-        ]
+        vec![(LIBRARIES, 200, libraries()), (SCAN, 500, json!({}))]
     )
     .await
     .is_empty());
@@ -260,10 +290,10 @@ async fn partially_failed_batch_does_not_empty_library_trash() {
     let first = event("one");
     let second = event("two");
     assert!(process(
-        Some(true),
+        trash_on(),
         &[&first, &second],
         vec![
-            (LIBRARIES, 200, libraries(json!(false))),
+            (LIBRARIES, 200, libraries()),
             (SCAN, 200, json!({})),
             (SCAN, 500, json!({})),
         ]
@@ -273,51 +303,27 @@ async fn partially_failed_batch_does_not_empty_library_trash() {
 }
 
 #[tokio::test]
-async fn unknown_scan_status_prevents_cleanup_and_success() {
-    let mut missing_status = libraries(json!(false));
-    missing_status["MediaContainer"]["Directory"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("refreshing");
-    for (status, body) in [
-        (500, json!({})),
-        (200, json!({"MediaContainer": {"Directory": []}})),
-        (200, libraries(Value::Null)),
-        (200, missing_status),
-    ] {
-        let ev = event("one");
-        assert!(process(
-            Some(true),
-            &[&ev],
-            vec![
-                (LIBRARIES, 200, libraries(json!(false))),
-                (SCAN, 200, json!({})),
-                (LIBRARIES, status, body),
-            ]
-        )
-        .await
-        .is_empty());
-    }
-}
-
-#[tokio::test]
 async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
     let first = event("one");
     let mut second = event("two");
     second.file_path = "/other/Movie/two.mkv".into();
     assert_eq!(
         process(
-            Some(true),
+            trash_on(),
             &[&first, &second],
             vec![
-                (LIBRARIES, 200, libraries(json!(false))),
+                (LIBRARIES, 200, libraries()),
                 (SCAN, 500, json!({})),
                 (
                     "GET /plex/library/sections/2/refresh?path=%2Fother%2FMovie",
                     200,
                     json!({})
                 ),
-                (LIBRARIES, 200, scanned_libraries()),
+                (
+                    "GET /plex/library/sections/2/all?type=1&trash=1&X-Plex-Container-Start=0&X-Plex-Container-Size=101",
+                    200,
+                    trash(1)
+                ),
                 ("PUT /plex/library/sections/2/emptyTrash", 200, json!({})),
             ]
         )
@@ -330,11 +336,9 @@ async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
 async fn unmatched_path_does_not_empty_trash() {
     let mut ev = event("one");
     ev.file_path = "/unmatched/one.mkv".into();
-    assert!(process(
-        Some(true),
-        &[&ev],
-        vec![(LIBRARIES, 200, libraries(json!(false))),]
-    )
-    .await
-    .is_empty());
+    assert!(
+        process(trash_on(), &[&ev], vec![(LIBRARIES, 200, libraries())])
+            .await
+            .is_empty()
+    );
 }

@@ -8,7 +8,8 @@ use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use tracing::{debug, error, trace, warn};
+use std::time::Duration;
+use tracing::{debug, error, info, trace, warn};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Plex {
@@ -22,10 +23,15 @@ pub struct Plex {
     /// Whether to analyze the file (default: false)
     #[serde(default)]
     pub analyze: bool,
-    /// Empty library trash when Plex reports scan completion (default: false).
-    /// Removes all unavailable items in each scanned library, not just the scanned paths.
+    /// Empty each scanned library's trash after a batch when it holds between 1 and
+    /// `empty_trash_max_items` items (default: false). Removes all unavailable items in the
+    /// library, not just the scanned paths. Supports movie, show and music libraries.
     #[serde(default)]
     pub empty_trash: bool,
+    /// Most items `empty_trash` may remove from one library; a fuller trash is left alone
+    /// and logged (default: 100)
+    #[serde(default = "default_empty_trash_max_items")]
+    pub empty_trash_max_items: usize,
     /// Rewrite path for the file
     pub rewrite: Option<Rewrite>,
     /// Path filter matched against the target-rewritten path.
@@ -80,15 +86,14 @@ struct Location {
 struct Library {
     title: String,
     key: String,
-    refreshing: Option<bool>,
-    #[serde(rename = "scannedAt")]
-    scanned_at: Option<u64>,
+    #[serde(rename = "type")]
+    kind: String,
     #[serde(rename = "Location")]
     location: Vec<Location>,
 }
 
 struct LibraryCleanup {
-    scanned_at: Option<u64>,
+    library: Library,
     event_ids: HashSet<String>,
     scan_failed: bool,
 }
@@ -114,6 +119,21 @@ struct SearchResult {
 struct SearchLibraryMediaContainer {
     #[serde(default)]
     search_result: Vec<SearchResult>,
+}
+
+#[doc(hidden)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrashContainer {
+    size: usize,
+    total_size: Option<usize>,
+}
+
+#[doc(hidden)]
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct TrashResponse {
+    media_container: TrashContainer,
 }
 
 #[doc(hidden)]
@@ -148,6 +168,20 @@ fn has_matching_media(media: &[Media], path: &str) -> bool {
             .iter()
             .any(|part| path_matches(&part.file, path))
     })
+}
+
+const fn default_empty_trash_max_items() -> usize {
+    100
+}
+
+/// Plex metadata type of the items a library's trash listing holds.
+fn trash_item_type(library_type: &str) -> Option<u8> {
+    match library_type {
+        "movie" => Some(1),
+        "show" => Some(4),
+        "artist" => Some(10),
+        _ => None,
+    }
 }
 
 fn scan_directory(path: &str) -> &str {
@@ -401,51 +435,67 @@ impl Plex {
         client.get(url).perform().await.map(|_| ())
     }
 
-    async fn empty_library_trash(
-        &self,
-        key: &str,
-        scanned_at: Option<u64>,
-    ) -> anyhow::Result<bool> {
-        let scan_finished = tokio::time::timeout(std::time::Duration::from_secs(300), async {
-            let started_at = tokio::time::Instant::now();
-            let mut observed_scan = false;
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                let library = self
-                    .libraries()
-                    .await?
-                    .into_iter()
-                    .find(|library| library.key == key)
-                    .context("scanned library no longer exists")?;
-                match library.refreshing {
-                    Some(true) => observed_scan = true,
-                    Some(false) => {
-                        // Idle alone can mean queued. A newer timestamp also catches
-                        // short scans that start and finish between polls.
-                        let scan_finished = scanned_at
-                            .zip(library.scanned_at)
-                            .is_some_and(|(before, after)| after > before);
-                        if observed_scan || scan_finished {
-                            return Ok::<_, anyhow::Error>(true);
-                        }
-                    }
-                    None => anyhow::bail!("Plex did not report the library scan status"),
-                }
-                if !observed_scan && started_at.elapsed() >= std::time::Duration::from_secs(5) {
-                    return Ok(false);
-                }
-            }
-        })
-        .await
-        .context("timed out waiting for Plex library scan to finish")??;
+    async fn trash_size(&self, library: &Library, item_type: u8) -> anyhow::Result<usize> {
+        let client = self.get_client()?;
+        let mut url = get_url(&self.url)?.join(&format!("library/sections/{}/all", library.key))?;
+        url.query_pairs_mut()
+            .append_pair("type", &item_type.to_string())
+            .append_pair("trash", "1")
+            .append_pair("X-Plex-Container-Start", "0")
+            .append_pair(
+                "X-Plex-Container-Size",
+                &(self.empty_trash_max_items + 1).to_string(),
+            );
 
-        if !scan_finished {
-            return Ok(false);
+        let res: TrashResponse = client.get(url).perform().await?.json().await?;
+        let container = res.media_container;
+        Ok(container.total_size.unwrap_or(container.size))
+    }
+
+    /// Plex trashes a deleted file only once the partial scan has run, which can be after
+    /// the refresh request returns and without the library reporting a scan, so the trash
+    /// itself is polled for a few seconds.
+    async fn empty_library_trash(&self, library: &Library) -> anyhow::Result<()> {
+        let Some(item_type) = trash_item_type(&library.kind) else {
+            warn!(
+                "skipped trash for library '{}': empty_trash does not support '{}' libraries",
+                library.title, library.kind
+            );
+            return Ok(());
+        };
+
+        let mut size = 0;
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            size = self.trash_size(library, item_type).await?;
+            if size > 0 {
+                break;
+            }
+        }
+
+        if size == 0 {
+            debug!("trash for library '{}' is empty", library.title);
+            return Ok(());
+        }
+
+        if size > self.empty_trash_max_items {
+            warn!(
+                "skipped trash for library '{}': it holds {size} items, more than empty_trash_max_items ({})",
+                library.title, self.empty_trash_max_items
+            );
+            return Ok(());
         }
 
         let client = self.get_client()?;
-        let url = get_url(&self.url)?.join(&format!("library/sections/{key}/emptyTrash"))?;
-        client.put(url).perform().await.map(|_| true)
+        let url =
+            get_url(&self.url)?.join(&format!("library/sections/{}/emptyTrash", library.key))?;
+        client.put(url).perform().await?;
+        info!(
+            "emptied {size} items from trash for library '{}'",
+            library.title
+        );
+
+        Ok(())
     }
 }
 
@@ -481,7 +531,7 @@ impl TargetProcess for Plex {
                         cleanups
                             .entry(library.key.clone())
                             .or_insert_with(|| LibraryCleanup {
-                                scanned_at: library.scanned_at,
+                                library: library.clone(),
                                 event_ids: HashSet::new(),
                                 scan_failed: false,
                             });
@@ -576,21 +626,20 @@ impl TargetProcess for Plex {
             }
         }
 
-        for (key, cleanup) in cleanups {
+        for cleanup in cleanups.into_values() {
             let result = if cleanup.scan_failed {
                 Err(anyhow::anyhow!("a scan failed for this library"))
             } else {
-                self.empty_library_trash(&key, cleanup.scanned_at).await
+                self.empty_library_trash(&cleanup.library).await
             };
 
-            match result {
-                Ok(true) => debug!("emptied trash for library '{key}'"),
-                Ok(false) => warn!("skipped trash for library '{key}': Plex did not report a scan"),
-                Err(e) => {
-                    error!("failed to empty trash for library '{key}': {e:#}");
-                    for id in cleanup.event_ids {
-                        succeeded.insert(id, false);
-                    }
+            if let Err(e) = result {
+                error!(
+                    "failed to empty trash for library '{}': {e:#}",
+                    cleanup.library.title
+                );
+                for id in cleanup.event_ids {
+                    succeeded.insert(id, false);
                 }
             }
         }
@@ -613,6 +662,7 @@ mod tests {
             refresh: false,
             analyze: false,
             empty_trash: false,
+            empty_trash_max_items: 100,
             rewrite: None,
             filter: PathFilter::default(),
             request: Request::default(),
@@ -656,6 +706,7 @@ mod tests {
             refresh: false,
             analyze: false,
             empty_trash: false,
+            empty_trash_max_items: 100,
             rewrite: None,
             filter: PathFilter::default(),
             request: Request::default(),
@@ -664,8 +715,7 @@ mod tests {
         let libraries = [Library {
             title: "Movies".to_string(),
             key: "library_key_movies".to_string(),
-            refreshing: None,
-            scanned_at: None,
+            kind: "show".to_string(),
             location: vec![Location {
                 path: "/media/movies".to_string(),
             }],
@@ -679,8 +729,7 @@ mod tests {
             Library {
                 title: "Movies".to_string(),
                 key: "library_key_movies".to_string(),
-                refreshing: None,
-                scanned_at: None,
+                kind: "show".to_string(),
                 location: vec![Location {
                     path: "/media/movies".to_string(),
                 }],
@@ -688,8 +737,7 @@ mod tests {
             Library {
                 title: "Movies".to_string(),
                 key: "library_key_movies_4k".to_string(),
-                refreshing: None,
-                scanned_at: None,
+                kind: "show".to_string(),
                 location: vec![Location {
                     path: "/media/movies/4k".to_string(),
                 }],
@@ -709,8 +757,7 @@ mod tests {
             Library {
                 title: "Movies".to_string(),
                 key: "movies".to_string(),
-                refreshing: None,
-                scanned_at: None,
+                kind: "show".to_string(),
                 location: vec![Location {
                     path: r"\\server\media".to_string(),
                 }],
@@ -718,8 +765,7 @@ mod tests {
             Library {
                 title: "4K Movies".to_string(),
                 key: "movies-4k".to_string(),
-                refreshing: None,
-                scanned_at: None,
+                kind: "show".to_string(),
                 location: vec![Location {
                     path: r"\\SERVER\MEDIA\4K".to_string(),
                 }],
