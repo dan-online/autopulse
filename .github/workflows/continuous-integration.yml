@@ -38,6 +38,11 @@ jobs:
 
       - uses: rrbutani/use-nix-shell-action@v1
 
+      # The flake points RUSTC_WRAPPER at nixpkgs' sccache, and the action's newer
+      # sccache can't read that server's stats in its post step.
+      - name: Use the action's sccache
+        run: echo "RUSTC_WRAPPER=$SCCACHE_PATH" >> "$GITHUB_ENV"
+
       - name: Cargo Cache
         uses: actions/cache@v6
         with:
