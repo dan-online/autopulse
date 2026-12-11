@@ -100,7 +100,7 @@ jobs:
           targets: ${{ matrix.target }}
           components: rustfmt,clippy
 
-      - uses: taiki-e/setup-cross-toolchain-action@0375eb1d01bea430aa3202965839a7092960a23b # v1
+      - uses: taiki-e/setup-cross-toolchain-action@926f9eb3af2b3f41b71e29cebb5615c3114be767 # v1
         with:
           target: ${{ matrix.target }}
 
@@ -133,7 +133,7 @@ jobs:
       #     HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install sqlite
       #   if: startsWith(matrix.os, 'macos')
 
-      - uses: taiki-e/upload-rust-binary-action@6a121d0da97db8dea9d4a7eb71116bd508c170c7 # main
+      - uses: taiki-e/upload-rust-binary-action@a579b5a30da00a08463241be009664333f1150df # main
         with:
           bin: autopulse
           target: ${{ matrix.target }}
