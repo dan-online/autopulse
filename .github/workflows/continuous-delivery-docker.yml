@@ -122,7 +122,7 @@ jobs:
           targets: ${{ matrix.platform.target }}
           components: rustfmt,clippy
 
-      - uses: taiki-e/setup-cross-toolchain-action@0375eb1d01bea430aa3202965839a7092960a23b # v1
+      - uses: taiki-e/setup-cross-toolchain-action@2c4f1f98ffaee85d11b5409fb11d468fa847abf2 # v1
         with:
           target: ${{ matrix.platform.target }}
 
