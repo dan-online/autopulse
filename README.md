@@ -379,7 +379,7 @@ http://<autopulse-host>:2875/triggers/<trigger-name>
 
 For example, a config entry named `triggers.radarr` uses `/triggers/radarr`; `triggers.my_radarr` uses `/triggers/my_radarr`. Use `POST` and the same basic auth credentials configured under `auth.username` and `auth.password`.
 
-Enable events that include file paths, such as import/download, upgrade, rename, and delete.
+Enable events that include file paths, such as import/download, upgrade, rename, and delete. For Lidarr, also enable **On Track Retag**: a Manual Import only sends **On Release Import** when "Replace Existing Files" is checked, but it always sends a retag event for each file when tag writing is enabled.
 
 ### Which paths should I use for `rewrite.from` and `rewrite.to`?
 
