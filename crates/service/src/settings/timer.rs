@@ -32,6 +32,7 @@ impl Timer {
 ///
 /// Lidarr:
 /// - `ArtistDelete` - when an artist is deleted
+/// - `Retag` - when a track file's tags are written (also sent by Manual Import)
 ///
 /// Radarr:
 /// - `MovieDelete` - when a movie is deleted
