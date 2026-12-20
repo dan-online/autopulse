@@ -60,6 +60,38 @@ mod tests {
     }
 
     #[test]
+    fn test_from_json_retag() {
+        let json = serde_json::json!({
+            "eventType": "Retag",
+            "artist": {
+                "name": "blink-182",
+                "path": "/Music/blink-182"
+            },
+            "trackFile": {
+                "id": 1,
+                "path": "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3",
+                "quality": "FLAC",
+                "qualityVersion": 1,
+                "size": 12345678
+            }
+        });
+
+        let lidarr_request = LidarrRequest::from_json(json).unwrap();
+
+        if let LidarrRequest::Retag { .. } = lidarr_request {
+            assert_eq!(
+                lidarr_request.paths(),
+                vec![(
+                    "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string(),
+                    true
+                )]
+            );
+        } else {
+            panic!("Unexpected variant");
+        }
+    }
+
+    #[test]
     fn test_from_json_rename() {
         let json = serde_json::json!({
             "eventType": "Rename",

@@ -80,6 +80,10 @@ pub enum LidarrRequest {
     Rename {
         renamed_track_files: Vec<RenamedTrackFile>,
     },
+    /// Sent for every tag write, including Manual Imports that don't send `Download`
+    #[serde(rename = "Retag")]
+    #[serde(rename_all = "camelCase")]
+    Retag { track_file: TrackFile },
     #[serde(rename = "ArtistDelete")]
     #[serde(rename_all = "camelCase")]
     ArtistDelete { artist: Artist },
@@ -114,6 +118,7 @@ impl TriggerRequest for LidarrRequest {
 
                 paths
             }
+            Self::Retag { track_file } => vec![(track_file.path.clone(), true)],
             Self::ArtistDelete { artist } | Self::AlbumDelete { artist } => {
                 vec![(artist.path.clone(), false)]
             }
