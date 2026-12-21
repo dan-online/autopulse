@@ -48,6 +48,7 @@ We use the following terminology:
   - Plex
   - Jellyfin
   - Emby
+  - Silo
   - Command
   - Sonarr
   - Radarr
@@ -238,6 +239,11 @@ targets:
     type: "jellyfin"
     url: "http://jellyfin:8096"
     token: "<your_token>"
+
+  my_silo:
+    type: "silo"
+    url: "http://silo:8096" # Jellyfin-compatible port
+    token: "<your_admin_api_key>"
 
   my_audiobookshelf:
     type: "audiobookshelf"

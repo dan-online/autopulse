@@ -191,7 +191,7 @@ fn generate_config_template(
                     r#"{"url": "{url}", "token": "{token}"}"#,
                 )?),
                 TargetType::Silo => Target::Silo(serde_json::from_str(
-                    r#"{"url": "{url}", "token": "{token}"}"#,
+                    r#"{"url": "{url}", "token": "{token}", "refresh_metadata": false}"#,
                 )?),
             },
         );
