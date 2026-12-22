@@ -350,40 +350,41 @@ async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
     );
 }
 
-async fn assert_deleted_season_scans(remaining: &[&str], scan: &'static str) {
-    let root = tempfile::tempdir().unwrap();
-    for directory in remaining {
-        std::fs::create_dir_all(root.path().join(directory)).unwrap();
-    }
+#[tokio::test]
+async fn empty_trash_scans_the_show_instead_of_the_season() {
     let mut ev = event("one");
-    ev.file_path = format!("{}/Show/Season 1/one.mkv", root.path().display());
+    ev.file_path = "/downloads/Show/Season 1/one.mkv".into();
 
     assert_eq!(
         process(
-            json!({"rewrite": {"from": root.path(), "to": "/media"}}),
+            trash_on(),
             &[&ev],
-            vec![(LIBRARIES, 200, libraries()), (scan, 200, json!({}))]
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (SCAN, 200, json!({})),
+                (TRASH_LIST, 200, trash(1)),
+                (TRASH, 200, json!({})),
+            ]
         )
         .await,
         vec!["one"]
     );
-}
-
-#[tokio::test]
-async fn scans_the_show_when_its_last_season_is_deleted() {
-    assert_deleted_season_scans(&["Show"], SCAN).await;
-    assert_deleted_season_scans(&["Other Show"], SCAN).await;
-}
-
-#[tokio::test]
-async fn scans_the_season_when_plex_can_notice_the_deletion_there() {
-    const SEASON_SCAN: &str =
-        "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FShow%2FSeason+1";
-
-    assert_deleted_season_scans(&["Show/Season 1"], SEASON_SCAN).await;
-    assert_deleted_season_scans(&["Show/Season 2"], SEASON_SCAN).await;
-    // possibly unmounted
-    assert_deleted_season_scans(&[], SEASON_SCAN).await;
+    assert_eq!(
+        process(
+            json!({}),
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (
+                    "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FShow%2FSeason+1",
+                    200,
+                    json!({})
+                ),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
 }
 
 #[tokio::test]
