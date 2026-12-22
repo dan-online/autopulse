@@ -68,7 +68,7 @@ pub mod path_filter;
 ///       to: /media/tv
 pub use autopulse_utils::rewrite;
 
-/// Timer structure for triggers
+/// Timer structure for triggers and targets
 ///
 /// Example:
 ///
@@ -78,6 +78,16 @@ pub use autopulse_utils::rewrite;
 ///   type: sonarr
 ///   timer:
 ///    wait: 300 # wait 5 minutes before processing
+/// ```
+///
+/// A target's timer starts once the trigger's has ended:
+///
+/// ```yml
+/// targets:
+///  plex:
+///   type: plex
+///   timer:
+///    wait: 60 # give other targets a minute to finish first
 /// ```
 pub mod timer;
 

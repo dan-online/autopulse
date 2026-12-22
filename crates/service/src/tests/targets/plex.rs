@@ -128,6 +128,19 @@ async fn empty_trash_is_opt_in() {
 }
 
 #[tokio::test]
+async fn failed_folder_scan_is_sent_once_and_fails_every_file_in_it() {
+    let first = event("one");
+    let second = event("two");
+    assert!(process(
+        json!({}),
+        &[&first, &second],
+        vec![(LIBRARIES, 200, libraries()), (SCAN, 500, json!({}))]
+    )
+    .await
+    .is_empty());
+}
+
+#[tokio::test]
 async fn empties_only_scanned_library_once_after_batch_finishes_scanning() {
     let first = event("one");
     let second = event("two");
@@ -136,7 +149,6 @@ async fn empties_only_scanned_library_once_after_batch_finishes_scanning() {
         &[&first, &second],
         vec![
             (LIBRARIES, 200, libraries()),
-            (SCAN, 200, json!({})),
             (SCAN, 200, json!({})),
             (TRASH_LIST, 200, trash(2)),
             (TRASH, 200, json!({})),
@@ -226,7 +238,6 @@ async fn cleanup_failure_leaves_all_affected_events_retryable() {
         vec![
             (LIBRARIES, 200, libraries()),
             (SCAN, 200, json!({})),
-            (SCAN, 200, json!({})),
             (TRASH_LIST, 200, trash(1)),
             (TRASH, 500, json!({})),
         ]
@@ -288,14 +299,19 @@ async fn failed_scan_prevents_library_cleanup() {
 #[tokio::test]
 async fn partially_failed_batch_does_not_empty_library_trash() {
     let first = event("one");
-    let second = event("two");
+    let mut second = event("two");
+    second.file_path = "/downloads/Other/two.mkv".into();
     assert!(process(
         trash_on(),
         &[&first, &second],
         vec![
             (LIBRARIES, 200, libraries()),
             (SCAN, 200, json!({})),
-            (SCAN, 500, json!({})),
+            (
+                "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FOther",
+                500,
+                json!({}),
+            ),
         ]
     )
     .await

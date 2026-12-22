@@ -1,4 +1,5 @@
 use crate::manager::PulseManager;
+use crate::schedule::{TargetSchedule, TargetState};
 use crate::settings::targets::TargetProcess;
 use crate::settings::webhooks::EventType;
 use autopulse_database::{
@@ -7,7 +8,7 @@ use autopulse_database::{
     },
     models::{FoundStatus, ProcessStatus, ScanEvent},
     schema::scan_events::{
-        can_process, created_at, dsl::scan_events, found_status, next_retry_at, process_status,
+        can_process, created_at, dsl::scan_events, found_status, process_status,
     },
 };
 use autopulse_utils::sha256checksum;
@@ -160,22 +161,16 @@ impl<'a> PulseRunner<'a> {
 
     pub async fn update_process_status(&self) -> anyhow::Result<()> {
         let check_path = self.manager.settings.opts.check_path;
-        let mut evs = self
+        let queued = self
             .manager
             .database(move |conn| {
-                let base_query = scan_events
-                    .limit(100)
-                    .filter(process_status.eq_any([
-                        String::from(ProcessStatus::Pending),
-                        String::from(ProcessStatus::Retry),
-                    ]))
-                    .filter(
-                        next_retry_at
-                            .is_null()
-                            .or(next_retry_at.lt(chrono::Utc::now().naive_utc())),
-                    )
-                    // filter by processable events
-                    .filter(can_process.lt(chrono::Utc::now().naive_utc()));
+                let base_query =
+                    scan_events
+                        .order(can_process.asc())
+                        .filter(process_status.eq_any([
+                            String::from(ProcessStatus::Pending),
+                            String::from(ProcessStatus::Retry),
+                        ]));
 
                 let evs = if check_path {
                     base_query
@@ -189,11 +184,18 @@ impl<'a> PulseRunner<'a> {
             })
             .await?;
 
+        let schedule = TargetSchedule::new(
+            &self.manager.settings,
+            &queued,
+            chrono::Utc::now().naive_utc(),
+        );
+        let mut evs = schedule.batch(queued);
+
         if evs.is_empty() {
             return Ok(());
         }
 
-        let (processed, retrying, failed) = self.process_events(&mut evs).await?;
+        let (processed, retrying, failed) = self.process_events(&mut evs, &schedule).await?;
 
         if !processed.is_empty() {
             info!(
@@ -269,22 +271,15 @@ impl<'a> PulseRunner<'a> {
     async fn process_events(
         &self,
         evs: &mut [ScanEvent],
+        schedule: &TargetSchedule<'_>,
     ) -> anyhow::Result<(Vec<ScanEvent>, Vec<ScanEvent>, Vec<ScanEvent>)> {
         let previous = evs.to_vec();
         let mut failed_ids = vec![];
 
-        let trigger_settings = &self.manager.settings.triggers;
-
         for (name, target) in &self.manager.settings.targets {
             let evs = evs
                 .iter_mut()
-                .filter(|x| !x.get_targets_hit().contains(name))
-                .filter(|x| {
-                    trigger_settings
-                        .get(&x.event_source)
-                        .is_none_or(|trigger| !trigger.excludes().contains(name))
-                })
-                .filter(|x| target.should_process_event(x))
+                .filter(|x| schedule.state(name, target, x) == TargetState::Ready)
                 .collect::<Vec<&mut ScanEvent>>();
 
             if evs.is_empty() {
@@ -326,11 +321,14 @@ impl<'a> PulseRunner<'a> {
 
         for (ev, previous) in evs.iter_mut().zip(previous) {
             ev.updated_at = chrono::Utc::now().naive_utc();
+            let waiting = schedule.is_waiting(ev);
 
             if failed_ids.contains(&ev.id) {
                 ev.failed_times += 1;
 
-                if ev.failed_times >= self.manager.settings.opts.max_retries {
+                // Failing the event would cancel its waiting targets, so keep retrying until
+                // they have run, even past `max_retries`.
+                if ev.failed_times >= self.manager.settings.opts.max_retries && !waiting {
                     ev.process_status = ProcessStatus::Failed.into();
                     ev.next_retry_at = None;
                 } else {
@@ -340,6 +338,9 @@ impl<'a> PulseRunner<'a> {
                     ev.process_status = ProcessStatus::Retry.into();
                     ev.next_retry_at = Some(next_retry);
                 }
+            } else if waiting {
+                ev.process_status = ProcessStatus::Pending.into();
+                ev.next_retry_at = None;
             } else {
                 ev.process_status = ProcessStatus::Complete.into();
                 ev.next_retry_at = None;
@@ -357,6 +358,8 @@ impl<'a> PulseRunner<'a> {
                 "complete" => succeeded.push(saved),
                 "retry" => retrying.push(saved),
                 "failed" => failed.push(saved),
+                // Some targets are done and the rest are still waiting.
+                "pending" => {}
                 _ => unreachable!(),
             }
         }

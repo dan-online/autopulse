@@ -146,6 +146,16 @@ pub mod fileflows;
 ///     analyze: true
 ///     empty_trash: true
 /// ```
+/// or
+/// ```yml
+/// targets:
+///   my_plex:
+///     type: plex
+///     url: http://localhost:32400
+///     token: "<PLEX_TOKEN>"
+///     debounce:
+///       wait: 60 # scan a folder once, after 60 seconds without new files
+/// ```
 ///
 /// See [`Plex`] for all options
 pub mod plex;
@@ -198,9 +208,10 @@ pub mod sonarr;
 /// See [`Tdarr`] for all options
 pub mod tdarr;
 
-use crate::settings::{path_filter::PathFilter, rewrite::Rewrite};
+use crate::settings::{path_filter::PathFilter, rewrite::Rewrite, timer::Timer};
 use audiobookshelf::Audiobookshelf;
 use autopulse_database::models::ScanEvent;
+use autopulse_utils::RuntimePath;
 use reqwest::{header, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -333,6 +344,37 @@ impl Target {
             Self::Autopulse(t) => &t.filter,
             Self::Audiobookshelf(t) => &t.filter,
         }
+    }
+
+    pub fn timer(&self) -> Option<&Timer> {
+        match self {
+            Self::Plex(t) => t.timer.as_ref(),
+            Self::Tdarr(t) => t.timer.as_ref(),
+            Self::Sonarr(t) => t.timer.as_ref(),
+            Self::Radarr(t) => t.timer.as_ref(),
+            Self::Command(t) => t.timer.as_ref(),
+            Self::FileFlows(t) => t.timer.as_ref(),
+            Self::Autopulse(t) => t.timer.as_ref(),
+            Self::Audiobookshelf(t) => t.timer.as_ref(),
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => t.timer.as_ref(),
+        }
+    }
+
+    pub fn debounce(&self) -> Option<&Timer> {
+        match self {
+            Self::Plex(t) => t.debounce.as_ref(),
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => t.debounce.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The folder holding the event's file, as this target sees it.
+    pub fn folder(&self, ev: &ScanEvent) -> String {
+        let path = ev.get_path(self.rewrite());
+        RuntimePath::new(&path)
+            .parent_or_self()
+            .as_str()
+            .to_string()
     }
 
     pub fn should_process_event(&self, ev: &ScanEvent) -> bool {

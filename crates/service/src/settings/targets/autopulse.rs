@@ -1,6 +1,7 @@
 use super::{Request, RequestBuilderPerform};
 use crate::settings::path_filter::PathFilter;
 use crate::settings::rewrite::Rewrite;
+use crate::settings::timer::Timer;
 use crate::settings::{auth::Auth, targets::TargetProcess};
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::get_url;
@@ -18,6 +19,8 @@ pub struct Autopulse {
     pub trigger: Option<String>,
     /// Rewrite path for the file
     pub rewrite: Option<Rewrite>,
+    /// Seconds this target waits after the trigger's own wait (default: 0)
+    pub timer: Option<Timer>,
     /// Path filter matched against the target-rewritten path.
     #[serde(default)]
     pub filter: PathFilter,

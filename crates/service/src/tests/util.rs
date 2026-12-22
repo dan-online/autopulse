@@ -16,8 +16,11 @@ pub fn unique_db_url(scope: &str) -> String {
 }
 
 pub fn fresh_manager(scope: &str) -> PulseManager {
+    manager_with_settings(scope, Settings::default())
+}
+
+pub fn manager_with_settings(scope: &str, mut settings: Settings) -> PulseManager {
     let url = unique_db_url(scope);
-    let mut settings = Settings::default();
     settings.app.database_url = url.clone();
     let pool = get_pool(&url).expect("test database pool should initialize");
     get_conn(&pool)

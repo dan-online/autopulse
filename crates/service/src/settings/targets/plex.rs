@@ -2,6 +2,7 @@ use super::{Request, RequestBuilderPerform};
 use crate::settings::path_filter::PathFilter;
 use crate::settings::rewrite::Rewrite;
 use crate::settings::targets::TargetProcess;
+use crate::settings::timer::Timer;
 use anyhow::Context;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
@@ -34,6 +35,13 @@ pub struct Plex {
     pub empty_trash_max_items: usize,
     /// Rewrite path for the file
     pub rewrite: Option<Rewrite>,
+    /// Seconds this target waits after the trigger's own wait (default: 0)
+    pub timer: Option<Timer>,
+    /// Seconds a folder must go without new files before this target processes it (default: 0)
+    ///
+    /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
+    /// files that keep arriving keep the folder waiting.
+    pub debounce: Option<Timer>,
     /// Path filter matched against the target-rewritten path.
     #[serde(default)]
     pub filter: PathFilter,
@@ -423,14 +431,12 @@ impl Plex {
         client.put(url).perform().await.map(|_| ())
     }
 
-    async fn scan(&self, ev: &ScanEvent, library: &Library) -> anyhow::Result<()> {
+    async fn scan(&self, directory: &str, library: &Library) -> anyhow::Result<()> {
         let client = self.get_client()?;
         let mut url =
             get_url(&self.url)?.join(&format!("library/sections/{}/refresh", library.key))?;
 
-        let ev_path = ev.get_path(&self.rewrite);
-        url.query_pairs_mut()
-            .append_pair("path", scan_directory(&ev_path));
+        url.query_pairs_mut().append_pair("path", directory);
 
         client.get(url).perform().await.map(|_| ())
     }
@@ -505,6 +511,7 @@ impl TargetProcess for Plex {
 
         let mut succeeded: HashMap<String, bool> = HashMap::new();
         let mut cleanups: HashMap<String, LibraryCleanup> = HashMap::new();
+        let mut scans: HashMap<(String, String), bool> = HashMap::new();
 
         for ev in evs {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
@@ -525,7 +532,20 @@ impl TargetProcess for Plex {
             for library in matched_libraries {
                 trace!("found library '{}' for {ev_path}", library.title);
 
-                let scan_result = self.scan(ev, &library).await;
+                let directory = scan_directory(&ev_path);
+                let scan_key = (library.key.clone(), directory.to_string());
+                let scanned = match scans.get(&scan_key) {
+                    Some(scanned) => *scanned,
+                    None => {
+                        let result = self.scan(directory, &library).await;
+                        if let Err(e) = &result {
+                            error!("failed to scan '{directory}': {e}");
+                        }
+                        scans.insert(scan_key, result.is_ok());
+                        result.is_ok()
+                    }
+                };
+
                 if self.empty_trash {
                     let cleanup =
                         cleanups
@@ -536,92 +556,89 @@ impl TargetProcess for Plex {
                                 scan_failed: false,
                             });
                     cleanup.event_ids.insert(ev.id.clone());
-                    cleanup.scan_failed |= scan_result.is_err();
+                    cleanup.scan_failed |= !scanned;
                 }
 
-                match scan_result {
-                    Ok(()) => {
-                        debug!("scanned '{}'", ev_path);
+                if !scanned {
+                    *succeeded_entry = false;
+                    continue;
+                }
 
-                        if self.analyze || self.refresh {
-                            match self.search_items(&library, &ev_path).await {
-                                Ok(items) => {
-                                    if items.is_empty() {
-                                        trace!(
-                                            "failed to find items for file: '{}', leaving at scan",
-                                            ev_path
+                debug!("scanned '{ev_path}'");
+
+                if self.analyze || self.refresh {
+                    match self.search_items(&library, &ev_path).await {
+                        Ok(items) => {
+                            if items.is_empty() {
+                                trace!(
+                                    "failed to find items for file: '{}', leaving at scan",
+                                    ev_path
+                                );
+
+                                // scan succeeded, no items to refresh/analyze
+                            } else {
+                                trace!("found items for file '{}'", ev_path);
+
+                                let mut all_success = true;
+
+                                for item in items {
+                                    let mut item_success = true;
+
+                                    if processed_items.contains(&item.key) {
+                                        debug!(
+                                            "already processed item '{}' earlier, skipping",
+                                            item.key
                                         );
+                                        continue;
+                                    }
 
-                                        // scan succeeded, no items to refresh/analyze
-                                    } else {
-                                        trace!("found items for file '{}'", ev_path);
-
-                                        let mut all_success = true;
-
-                                        for item in items {
-                                            let mut item_success = true;
-
-                                            if processed_items.contains(&item.key) {
-                                                debug!(
-                                                    "already processed item '{}' earlier, skipping",
-                                                    item.key
+                                    if self.refresh {
+                                        match self.refresh_item(&item.key).await {
+                                            Ok(()) => {
+                                                debug!("refreshed metadata '{}'", item.key);
+                                            }
+                                            Err(e) => {
+                                                error!(
+                                                    "failed to refresh metadata for '{}': {}",
+                                                    item.key, e
                                                 );
-                                                continue;
+                                                item_success = false;
                                             }
-
-                                            if self.refresh {
-                                                match self.refresh_item(&item.key).await {
-                                                    Ok(()) => {
-                                                        debug!("refreshed metadata '{}'", item.key);
-                                                    }
-                                                    Err(e) => {
-                                                        error!(
-                                                        "failed to refresh metadata for '{}': {}",
-                                                        item.key, e
-                                                    );
-                                                        item_success = false;
-                                                    }
-                                                }
-                                            }
-
-                                            if self.analyze {
-                                                match self.analyze_item(&item.key).await {
-                                                    Ok(()) => {
-                                                        debug!("analyzed metadata '{}'", item.key);
-                                                    }
-                                                    Err(e) => {
-                                                        error!(
-                                                        "failed to analyze metadata for '{}': {}",
-                                                        item.key, e
-                                                    );
-                                                        item_success = false;
-                                                    }
-                                                }
-                                            }
-
-                                            if !item_success {
-                                                all_success = false;
-                                            }
-
-                                            processed_items.insert(item.key);
-                                        }
-
-                                        if !all_success {
-                                            *succeeded_entry = false;
                                         }
                                     }
+
+                                    if self.analyze {
+                                        match self.analyze_item(&item.key).await {
+                                            Ok(()) => {
+                                                debug!("analyzed metadata '{}'", item.key);
+                                            }
+                                            Err(e) => {
+                                                error!(
+                                                    "failed to analyze metadata for '{}': {}",
+                                                    item.key, e
+                                                );
+                                                item_success = false;
+                                            }
+                                        }
+                                    }
+
+                                    if !item_success {
+                                        all_success = false;
+                                    }
+
+                                    processed_items.insert(item.key);
                                 }
-                                Err(e) => {
-                                    error!("failed to get items for '{}': {:?}", ev_path, e);
+
+                                if !all_success {
                                     *succeeded_entry = false;
                                 }
-                            };
+                            }
                         }
-                    }
-                    Err(e) => {
-                        error!("failed to scan file '{}': {}", ev_path, e);
-                        *succeeded_entry = false;
-                    }
+                        Err(e) => {
+                            error!("failed to get items for '{}': {:?}", ev_path, e);
+                            *succeeded_entry = false;
+                        }
+                    };
                 }
             }
         }
@@ -664,6 +681,8 @@ mod tests {
             empty_trash: false,
             empty_trash_max_items: 100,
             rewrite: None,
+            timer: None,
+            debounce: None,
             filter: PathFilter::default(),
             request: Request::default(),
         }
@@ -708,6 +727,8 @@ mod tests {
             empty_trash: false,
             empty_trash_max_items: 100,
             rewrite: None,
+            timer: None,
+            debounce: None,
             filter: PathFilter::default(),
             request: Request::default(),
         };
