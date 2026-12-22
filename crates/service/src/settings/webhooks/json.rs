@@ -1,4 +1,4 @@
-use super::{transport, WebhookBatch};
+use super::{transport, WebhookBatch, WebhookEvent};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
@@ -28,14 +28,20 @@ impl JsonWebhook {
         let timestamp = Utc::now().to_rfc3339();
         let events = batch
             .iter()
-            .map(|(event, trigger, files)| JsonWebhookEvent {
-                event: event.key().to_string(),
-                action: event.action().to_string(),
-                trigger: trigger.clone(),
-                files: files.clone(),
-                file_count: files.len(),
-                timestamp: timestamp.clone(),
-            })
+            .map(
+                |WebhookEvent {
+                     event,
+                     trigger,
+                     files,
+                 }| JsonWebhookEvent {
+                    event: event.key().to_string(),
+                    action: event.action().to_string(),
+                    trigger: trigger.clone(),
+                    files: files.clone(),
+                    file_count: files.len(),
+                    timestamp: timestamp.clone(),
+                },
+            )
             .collect();
 
         JsonWebhookPayload { events }
@@ -66,16 +72,16 @@ mod tests {
             url: "https://example.com/webhooks/json".to_string(),
         };
         let batch = vec![
-            (
-                EventType::New,
-                Some("sonarr".to_string()),
-                vec!["/media/tv/show-01.mkv".to_string()],
-            ),
-            (
-                EventType::HashMismatch,
-                None,
-                vec!["/media/tv/show-02.mkv".to_string()],
-            ),
+            WebhookEvent {
+                event: EventType::New,
+                trigger: Some("sonarr".to_string()),
+                files: vec!["/media/tv/show-01.mkv".to_string()],
+            },
+            WebhookEvent {
+                event: EventType::HashMismatch,
+                trigger: None,
+                files: vec!["/media/tv/show-02.mkv".to_string()],
+            },
         ];
 
         let payload = serde_json::to_value(webhook.generate_payload(&batch)).unwrap();

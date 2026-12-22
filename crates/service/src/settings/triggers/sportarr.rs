@@ -1,6 +1,6 @@
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
-use crate::settings::triggers::TriggerRequest;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use autopulse_utils::join_path;
 use serde::{Deserialize, Serialize};
 
@@ -63,7 +63,7 @@ impl TriggerRequest for SportarrRequest {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
 
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::EpisodeFileDelete {
                 deleted_files,
@@ -75,18 +75,18 @@ impl TriggerRequest for SportarrRequest {
 
                 deleted_files
                     .iter()
-                    .map(|f| (join_path(series_path, &f.relative_path), false))
+                    .map(|f| ScanPath::removed(join_path(series_path, &f.relative_path)))
                     .collect()
             }
             Self::Rename { series } => series
                 .path
                 .clone()
-                .map(|path| vec![(path, true)])
+                .map(|path| vec![ScanPath::existing(path)])
                 .unwrap_or_default(),
             Self::SeriesDelete { series } => series
                 .path
                 .clone()
-                .map(|path| vec![(path, false)])
+                .map(|path| vec![ScanPath::removed(path)])
                 .unwrap_or_default(),
             Self::Download {
                 episode_file,
@@ -94,22 +94,31 @@ impl TriggerRequest for SportarrRequest {
                 series,
                 deleted_files,
             } => {
-                let mut paths: Vec<(String, bool)> = vec![];
+                let mut paths: Vec<ScanPath> = vec![];
 
                 let Some(series_path) = series.path.as_ref() else {
                     return paths;
                 };
 
                 if let Some(ef) = episode_file {
-                    paths.push((join_path(series_path, &ef.relative_path), true));
+                    paths.push(ScanPath::existing(join_path(
+                        series_path,
+                        &ef.relative_path,
+                    )));
                 }
 
                 for ef in episode_files {
-                    paths.push((join_path(series_path, &ef.relative_path), true));
+                    paths.push(ScanPath::existing(join_path(
+                        series_path,
+                        &ef.relative_path,
+                    )));
                 }
 
                 for file in deleted_files {
-                    paths.push((join_path(series_path, &file.relative_path), false));
+                    paths.push(ScanPath::removed(join_path(
+                        series_path,
+                        &file.relative_path,
+                    )));
                 }
 
                 paths

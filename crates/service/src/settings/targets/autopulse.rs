@@ -30,10 +30,7 @@ impl Autopulse {
             headers.insert("Authorization", self.auth.to_auth_encoded().parse()?);
         }
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn scan(&self, ev: &ScanEvent) -> anyhow::Result<()> {

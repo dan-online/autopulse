@@ -91,10 +91,7 @@ fn path_in_library(path: &str, library_path: &str) -> bool {
 
 impl FileFlows {
     fn get_client(&self) -> anyhow::Result<reqwest::Client> {
-        self.request
-            .client_builder(header::HeaderMap::new())
-            .build()
-            .map_err(Into::into)
+        self.request.client(header::HeaderMap::new())
     }
 
     async fn get_libraries(&self) -> anyhow::Result<Vec<FileFlowsLibrary>> {

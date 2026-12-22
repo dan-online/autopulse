@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::{settings::triggers::readarr::ReadarrRequest, settings::triggers::TriggerRequest};
 
     #[test]
@@ -32,7 +33,7 @@ mod tests {
             assert_eq!(
                 readarr_request.paths(),
                 vec![
-                    ("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string(), true)
+                    ScanPath::existing("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string())
                 ]
             );
         } else {
@@ -58,8 +59,8 @@ mod tests {
             assert_eq!(
                 readarr_request.paths(),
                 vec![
-                    ("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string(), false),
-                    ("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string(), true)
+                    ScanPath::removed("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string()),
+                    ScanPath::existing("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string())
                 ]
             );
         } else {
@@ -81,7 +82,7 @@ mod tests {
         if let ReadarrRequest::AuthorDelete { .. } = readarr_request {
             assert_eq!(
                 readarr_request.paths(),
-                vec![("/Books/Brandon Sanderson".to_string(), false)]
+                vec![ScanPath::removed("/Books/Brandon Sanderson".to_string())]
             );
         } else {
             panic!("Unexpected variant");
@@ -102,7 +103,7 @@ mod tests {
         if let ReadarrRequest::BookDelete { .. } = readarr_request {
             assert_eq!(
                 readarr_request.paths(),
-                vec![("/Books/Brandon Sanderson".to_string(), false)]
+                vec![ScanPath::removed("/Books/Brandon Sanderson".to_string())]
             );
         } else {
             panic!("Unexpected variant");
@@ -123,7 +124,7 @@ mod tests {
         if let ReadarrRequest::BookFileDelete { .. } = readarr_request {
             assert_eq!(
                 readarr_request.paths(),
-                vec![("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string(), false)]
+                vec![ScanPath::removed("/Books/Brandon Sanderson/The Way of Kings (2010)/The Way of Kings - Brandon Sanderson.epub".to_string())]
             );
         } else {
             panic!("Unexpected variant");

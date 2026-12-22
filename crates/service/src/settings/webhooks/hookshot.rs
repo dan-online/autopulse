@@ -1,4 +1,4 @@
-use super::{transport, EventType, WebhookBatch};
+use super::{transport, EventType, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use html_escape::encode_text;
 use serde::{Deserialize, Serialize};
@@ -47,27 +47,39 @@ impl HookshotWebhook {
             .unwrap_or_else(|| "autopulse".to_string());
         let sections = batch
             .iter()
-            .map(|(event, trigger, files)| {
-                let summary = Self::summary_line(event, trigger.as_deref(), files);
-                let files = files.join("\n");
+            .map(
+                |WebhookEvent {
+                     event,
+                     trigger,
+                     files,
+                 }| {
+                    let summary = Self::summary_line(event, trigger.as_deref(), files);
+                    let files = files.join("\n");
 
-                format!("{summary}\n{files}")
-            })
+                    format!("{summary}\n{files}")
+                },
+            )
             .collect::<Vec<_>>();
         let text = sections.join("\n\n");
         let html = batch
             .iter()
-            .map(|(event, trigger, files)| {
-                let raw_summary = Self::summary_line(event, trigger.as_deref(), files);
-                let summary = encode_text(&raw_summary);
-                let files = files
-                    .iter()
-                    .map(|file| format!("<li><code>{}</code></li>", encode_text(file)))
-                    .collect::<Vec<_>>()
-                    .join("");
+            .map(
+                |WebhookEvent {
+                     event,
+                     trigger,
+                     files,
+                 }| {
+                    let raw_summary = Self::summary_line(event, trigger.as_deref(), files);
+                    let summary = encode_text(&raw_summary);
+                    let files = files
+                        .iter()
+                        .map(|file| format!("<li><code>{}</code></li>", encode_text(file)))
+                        .collect::<Vec<_>>()
+                        .join("");
 
-                format!("<li><strong>{summary}</strong><ul>{files}</ul></li>")
-            })
+                    format!("<li><strong>{summary}</strong><ul>{files}</ul></li>")
+                },
+            )
             .collect::<Vec<_>>()
             .join("");
         let html = format!("<ul>{html}</ul>");
@@ -99,16 +111,16 @@ mod tests {
 
     fn sample_batch() -> WebhookBatch {
         vec![
-            (
-                EventType::Processed,
-                Some("sonarr".to_string()),
-                vec!["/media/tv/show-01.mkv".to_string()],
-            ),
-            (
-                EventType::Failed,
-                None,
-                vec!["/media/movies/movie-01.mkv".to_string()],
-            ),
+            WebhookEvent {
+                event: EventType::Processed,
+                trigger: Some("sonarr".to_string()),
+                files: vec!["/media/tv/show-01.mkv".to_string()],
+            },
+            WebhookEvent {
+                event: EventType::Failed,
+                trigger: None,
+                files: vec!["/media/movies/movie-01.mkv".to_string()],
+            },
         ]
     }
 
@@ -134,14 +146,14 @@ mod tests {
 
     #[test]
     fn html_entities_in_filenames_are_escaped() {
-        let batch: WebhookBatch = vec![(
-            EventType::Processed,
-            Some("sonarr".to_string()),
-            vec![
+        let batch: WebhookBatch = vec![WebhookEvent {
+            event: EventType::Processed,
+            trigger: Some("sonarr".to_string()),
+            files: vec![
                 r#"/media/tv/<script>alert("xss")</script>.mkv"#.to_string(),
                 "/media/tv/Tom & Jerry's Show.mkv".to_string(),
             ],
-        )];
+        }];
 
         let webhook = HookshotWebhook {
             url: "https://example.com/hook".to_string(),

@@ -1,5 +1,5 @@
 use crate::settings::options::TriggerOptions;
-use crate::settings::triggers::TriggerRequest;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -25,7 +25,7 @@ impl TriggerRequest for TdarrRequest {
         Ok(request)
     }
 
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         // Tdarr renders missing template variables as "", so blank values count as absent.
         let present =
             |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
@@ -33,12 +33,12 @@ impl TriggerRequest for TdarrRequest {
         let original_path =
             present(&self.original_path).filter(|original| Some(original) != path.as_ref());
         [
-            (path, true),
-            (original_path, false),
-            (present(&self.dir), true),
+            path.map(ScanPath::existing),
+            original_path.map(ScanPath::removed),
+            present(&self.dir).map(ScanPath::existing),
         ]
         .into_iter()
-        .filter_map(|(path, search)| Some((path?, search)))
+        .flatten()
         .collect()
     }
 }

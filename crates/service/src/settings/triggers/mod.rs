@@ -315,13 +315,38 @@ use {
     tdarr::{Tdarr, TdarrRequest},
 };
 
+/// A path that a trigger's request reports as changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanPath {
+    pub path: String,
+    /// Whether the file has to be found on disk before targets hear about it.
+    pub must_exist: bool,
+}
+
+impl ScanPath {
+    /// A path that was added or changed, so it should be on disk.
+    pub const fn existing(path: String) -> Self {
+        Self {
+            path,
+            must_exist: true,
+        }
+    }
+
+    /// A path that was deleted or moved away, so there is nothing to look for.
+    pub const fn removed(path: String) -> Self {
+        Self {
+            path,
+            must_exist: false,
+        }
+    }
+}
+
 pub trait TriggerRequest {
     fn from_json(json: serde_json::Value) -> anyhow::Result<Self>
     where
         Self: Sized;
 
-    // where the bool represents whether to check found status
-    fn paths(&self) -> Vec<(String, bool)>;
+    fn paths(&self) -> Vec<ScanPath>;
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -383,7 +408,7 @@ impl Trigger {
         }
     }
 
-    pub fn paths(&self, body: serde_json::Value) -> anyhow::Result<(String, Vec<(String, bool)>)> {
+    pub fn paths(&self, body: serde_json::Value) -> anyhow::Result<(String, Vec<ScanPath>)> {
         let event_name = body["eventType"].as_str().unwrap_or("unknown").to_string();
 
         let paths = match &self {

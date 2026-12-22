@@ -1,6 +1,6 @@
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
-use crate::settings::triggers::TriggerRequest;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -62,27 +62,27 @@ impl TriggerRequest for ReadarrRequest {
     fn from_json(json: serde_json::Value) -> anyhow::Result<Self> {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::Download { book_files } => book_files
                 .iter()
-                .map(|book_file| (book_file.path.clone(), true))
+                .map(|book_file| ScanPath::existing(book_file.path.clone()))
                 .collect(),
             Self::Rename { renamed_book_files } => {
                 let mut paths = vec![];
 
                 for file in renamed_book_files {
-                    paths.push((file.previous_path.clone(), false));
-                    paths.push((file.path.clone(), true));
+                    paths.push(ScanPath::removed(file.previous_path.clone()));
+                    paths.push(ScanPath::existing(file.path.clone()));
                 }
 
                 paths
             }
             Self::AuthorDelete { author } | Self::BookDelete { author } => {
-                vec![(author.path.clone(), false)]
+                vec![ScanPath::removed(author.path.clone())]
             }
             Self::BookFileDelete { book_file } => {
-                vec![(book_file.path.clone(), false)]
+                vec![ScanPath::removed(book_file.path.clone())]
             }
             Self::Test | Self::Other => vec![],
         }

@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::{settings::triggers::radarr::RadarrRequest, settings::triggers::TriggerRequest};
 
     #[test]
@@ -38,10 +39,9 @@ mod tests {
             assert_eq!(movie.folder_path, "/Movies/Interstellar (2014)");
             assert_eq!(
                 radarr_request.paths(),
-                vec![(
+                vec![ScanPath::existing(
                     "/Movies/Interstellar (2014)/Interstellar.2014.UHD.BluRay.2160p.REMUX.mkv"
-                        .to_string(),
-                    true
+                        .to_string()
                 )]
             );
         } else {
@@ -62,7 +62,10 @@ mod tests {
 
         if let RadarrRequest::MovieDelete { movie } = radarr_request.clone() {
             assert_eq!(movie.folder_path, "/Movies/Wonder Woman 1984 (2020)");
-            assert_eq!(radarr_request.paths(), vec![(movie.folder_path, false)]);
+            assert_eq!(
+                radarr_request.paths(),
+                vec![ScanPath::removed(movie.folder_path)]
+            );
         } else {
             panic!("Unexpected variant");
         }
@@ -88,7 +91,9 @@ mod tests {
 
             assert_eq!(
                 radarr_request.paths(),
-                vec![("/Movies/Tenet (2020)/Tenet.2020.mkv".to_string(), false)]
+                vec![ScanPath::removed(
+                    "/Movies/Tenet (2020)/Tenet.2020.mkv".to_string()
+                )]
             );
         } else {
             panic!("Unexpected variant");
@@ -110,7 +115,7 @@ mod tests {
             assert_eq!(movie.folder_path, "/Movies/Deadpool (2016)");
             assert_eq!(
                 radarr_request.paths(),
-                vec![("/Movies/Deadpool (2016)".to_string(), true)]
+                vec![ScanPath::existing("/Movies/Deadpool (2016)".to_string())]
             );
         } else {
             panic!("Unexpected variant");

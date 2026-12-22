@@ -5,8 +5,16 @@ use std::{collections::HashMap, fmt::Display, sync::Arc};
 use tokio::sync::RwLock;
 use tracing::error;
 
-pub type WebhookBatch = Vec<(EventType, Option<String>, Vec<String>)>;
+pub type WebhookBatch = Vec<WebhookEvent>;
 type WebhookQueue = HashMap<(EventType, Option<String>), Vec<String>>;
+
+/// The files that went through one kind of event, grouped by the trigger they came from.
+#[derive(Clone, Debug)]
+pub struct WebhookEvent {
+    pub event: EventType,
+    pub trigger: Option<String>,
+    pub files: Vec<String>,
+}
 
 /// Event type
 #[derive(Serialize, Deserialize, Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
@@ -94,12 +102,16 @@ impl WebhookManager {
 
         let mut batch = queue
             .drain()
-            .map(|((event_type, trigger), files)| (event_type, trigger, files))
+            .map(|((event, trigger), files)| WebhookEvent {
+                event,
+                trigger,
+                files,
+            })
             .collect::<WebhookBatch>();
 
         drop(queue);
 
-        batch.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+        batch.sort_by(|a, b| a.event.cmp(&b.event));
 
         let futures: Vec<_> = webhooks
             .iter()

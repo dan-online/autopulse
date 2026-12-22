@@ -214,7 +214,7 @@ use autopulse_database::models::ScanEvent;
 use autopulse_utils::RuntimePath;
 use reqwest::{header, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 use {
     autopulse::Autopulse, command::Command, emby::Emby, fileflows::FileFlows, plex::Plex,
     radarr::Radarr, sonarr::Sonarr, tdarr::Tdarr,
@@ -248,17 +248,33 @@ pub struct Request {
     /// Custom headers to include in requests
     #[serde(default)]
     pub headers: HashMap<String, String>,
+
+    /// Kept so that requests to the same server share their connections.
+    #[serde(skip)]
+    client: OnceLock<reqwest::Client>,
 }
 
 impl Request {
     /// Default timeout in seconds
     pub const DEFAULT_TIMEOUT: u64 = 10;
 
+    /// The target's HTTP client, built on the first call.
+    ///
+    /// Later calls ignore `headers`: a target sends the same ones for as long as it is configured.
+    pub fn client(&self, headers: header::HeaderMap) -> anyhow::Result<reqwest::Client> {
+        if let Some(client) = self.client.get() {
+            return Ok(client.clone());
+        }
+
+        let client = self.client_builder(headers).build()?;
+        Ok(self.client.get_or_init(|| client).clone())
+    }
+
     /// Returns a pre-configured reqwest ClientBuilder with insecure, timeout, and header settings.
     ///
     /// Custom headers from the request config are merged into the provided headers.
     /// Existing headers (e.g., auth tokens) are not overwritten by custom headers.
-    pub fn client_builder(&self, mut headers: header::HeaderMap) -> reqwest::ClientBuilder {
+    fn client_builder(&self, mut headers: header::HeaderMap) -> reqwest::ClientBuilder {
         for (key, value) in &self.headers {
             match (
                 header::HeaderName::from_bytes(key.as_bytes()),

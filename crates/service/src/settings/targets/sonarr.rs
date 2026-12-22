@@ -56,10 +56,7 @@ impl Sonarr {
         headers.insert("X-Api-Key", self.token.parse()?);
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn get_series(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<(i64, Vec<String>)>> {

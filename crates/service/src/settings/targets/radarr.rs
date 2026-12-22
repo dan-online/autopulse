@@ -56,10 +56,7 @@ impl Radarr {
         headers.insert("X-Api-Key", self.token.parse()?);
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     /// The ids of the events for each movie they belong to; events without a movie are left out.

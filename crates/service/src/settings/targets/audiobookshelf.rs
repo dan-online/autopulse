@@ -48,19 +48,16 @@ fn matching_library_id<'a>(path: &str, libraries: &'a [Library]) -> Option<&'a s
 }
 
 impl Audiobookshelf {
-    async fn get_client(&self) -> anyhow::Result<reqwest::Client> {
+    fn get_client(&self) -> anyhow::Result<reqwest::Client> {
         let mut headers = header::HeaderMap::new();
 
         headers.insert("Authorization", format!("Bearer {}", self.token).parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn scan(&self, ev: &ScanEvent, library_id: &str) -> anyhow::Result<()> {
-        let client = self.get_client().await?;
+        let client = self.get_client()?;
         let url = get_url(&self.url)?.join("api/watcher/update")?;
 
         client
@@ -79,7 +76,7 @@ impl Audiobookshelf {
     }
 
     async fn get_libraries(&self) -> anyhow::Result<Vec<Library>> {
-        let client = self.get_client().await?;
+        let client = self.get_client()?;
 
         let url = get_url(&self.url)?.join("api/libraries")?;
 

@@ -5,7 +5,7 @@ use actix_web::{
     HttpRequest, HttpResponse, Result,
 };
 use autopulse_database::models::{FoundStatus, NewScanEvent};
-use autopulse_service::settings::triggers::{autoscan::AutoscanQueryParams, Trigger};
+use autopulse_service::settings::triggers::{autoscan::AutoscanQueryParams, ScanPath, Trigger};
 use autopulse_service::{
     manager::PulseManager, settings::triggers::manual::ManualQueryParams,
     settings::webhooks::EventType,
@@ -64,8 +64,8 @@ pub async fn trigger_post(
 
             let mut excluded_paths: Vec<String> = vec![];
 
-            for path in &paths {
-                let (mut path, search) = path.clone();
+            for ScanPath { path, must_exist } in &paths {
+                let mut path = path.clone();
 
                 if let Some(rewrite) = &rewrite {
                     path = rewrite.rewrite_path(path);
@@ -80,10 +80,10 @@ pub async fn trigger_post(
                 let new_scan_event = NewScanEvent {
                     event_source: trigger_name.clone(),
                     file_path: path.clone(),
-                    found_status: if !search {
-                        FoundStatus::Found
-                    } else {
+                    found_status: if *must_exist {
                         FoundStatus::NotFound
+                    } else {
+                        FoundStatus::Found
                     },
                     can_process: chrono::Utc::now().naive_utc()
                         + chrono::Duration::seconds(

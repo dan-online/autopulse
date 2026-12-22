@@ -1,6 +1,6 @@
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
-use crate::settings::triggers::TriggerRequest;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use autopulse_utils::join_path;
 use serde::{Deserialize, Serialize};
 
@@ -55,32 +55,35 @@ impl TriggerRequest for RadarrRequest {
     fn from_json(json: serde_json::Value) -> anyhow::Result<Self> {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::MovieFileDelete { movie, movie_file } => {
-                vec![(
-                    join_path(&movie.folder_path, &movie_file.relative_path),
-                    false,
-                )]
+                vec![ScanPath::removed(join_path(
+                    &movie.folder_path,
+                    &movie_file.relative_path,
+                ))]
             }
             Self::Rename { movie } => {
-                vec![(movie.folder_path.clone(), true)]
+                vec![ScanPath::existing(movie.folder_path.clone())]
             }
             Self::MovieDelete { movie } => {
-                vec![(movie.folder_path.clone(), false)]
+                vec![ScanPath::removed(movie.folder_path.clone())]
             }
             Self::Download {
                 movie,
                 movie_file,
                 deleted_files,
             } => {
-                let mut paths = vec![(
-                    join_path(&movie.folder_path, &movie_file.relative_path),
-                    true,
-                )];
+                let mut paths = vec![ScanPath::existing(join_path(
+                    &movie.folder_path,
+                    &movie_file.relative_path,
+                ))];
 
                 for file in deleted_files {
-                    paths.push((join_path(&movie.folder_path, &file.relative_path), false));
+                    paths.push(ScanPath::removed(join_path(
+                        &movie.folder_path,
+                        &file.relative_path,
+                    )));
                 }
 
                 paths

@@ -1,6 +1,6 @@
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
-use crate::settings::triggers::TriggerRequest;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -63,11 +63,11 @@ impl TriggerRequest for LidarrRequest {
     fn from_json(json: serde_json::Value) -> anyhow::Result<Self> {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::Download { track_files, .. } => track_files
                 .iter()
-                .map(|track_file| (track_file.path.clone(), true))
+                .map(|track_file| ScanPath::existing(track_file.path.clone()))
                 .collect(),
             Self::Rename {
                 renamed_track_files,
@@ -75,15 +75,15 @@ impl TriggerRequest for LidarrRequest {
                 let mut paths = vec![];
 
                 for file in renamed_track_files {
-                    paths.push((file.previous_path.clone(), false));
-                    paths.push((file.path.clone(), true));
+                    paths.push(ScanPath::removed(file.previous_path.clone()));
+                    paths.push(ScanPath::existing(file.path.clone()));
                 }
 
                 paths
             }
-            Self::Retag { track_file } => vec![(track_file.path.clone(), true)],
+            Self::Retag { track_file } => vec![ScanPath::existing(track_file.path.clone())],
             Self::ArtistDelete { artist } | Self::AlbumDelete { artist } => {
-                vec![(artist.path.clone(), false)]
+                vec![ScanPath::removed(artist.path.clone())]
             }
             Self::Test | Self::Other => vec![],
         }
