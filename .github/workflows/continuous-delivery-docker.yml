@@ -17,6 +17,10 @@ permissions:
   packages: write
   id-token: write
 
+env:
+  TAG: ${{ github.event.number && format('pr-{0}', github.event.number) || github.event.release.tag_name || 'latest' }}
+  TAG_STABLE: ${{ github.event.release.tag_name && 'stable' || '' }}
+
 jobs:
   push_readme:
     name: Push README to Docker Hub
@@ -34,12 +38,9 @@ jobs:
           provider: dockerhub
           short_description: '💫 bridge your media server'
           readme_file: 'README.md'
-  
+
   build:
     name: Build - ${{ matrix.platform.name }} - ${{ matrix.feature }}
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
     strategy:
       matrix:
         feature:
@@ -49,20 +50,20 @@ jobs:
         platform:
           - name: linux/amd64
             runner: ubuntu-22.04
-            target: x86_64-unknown-linux-musl
             tag: -amd64
           - name: linux/arm64
             runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-musl
             tag: -arm64
     runs-on: ${{ matrix.platform.runner }}
+    env:
+      FEATURE: ${{ matrix.feature }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
-      # - name: Set up QEMU
-      #   uses: docker/setup-qemu-action@v3
+      # Not cached: the six Nix stores took 16 GiB per push, over GitHub's 10 GB repository limit.
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -87,123 +88,63 @@ jobs:
         with:
           images: ghcr.io/dan-online/autopulse,danonline/autopulse
 
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Cargo Cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-release-${{ matrix.platform.target }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-release-${{ matrix.platform.target }}-
-
-      - name: Pull Request suffix
+      - name: Test static binary
         run: |
-          if [ -n "${{ github.event.number }}" ]; then
-            echo "PR number: ${{ github.event.number }}"
-            echo "tag=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"
-          elif [ -n "${{ github.event.release.tag_name }}" ]; then
-            echo "Release tag: ${{ github.event.release.tag_name }}"
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
-            echo "tag_stable=stable" >> "$GITHUB_OUTPUT"
-          else
-            echo "Not a PR branch"
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          nix build --no-update-lock-file --print-build-logs --no-link \
+            ".#checks.$system.test-static-$FEATURE" \
+            ".#checks.$system.doctest-static-$FEATURE"
+
+      - name: Build static binary
+        run: |
+          nix build --no-update-lock-file --print-build-logs ".#static-$FEATURE"
+          cp result/bin/autopulse ./autopulse
+
+      - name: Create Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          load: true
+          tags: autopulse:${{ matrix.feature }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Check image
+        run: docker run --rm "autopulse:$FEATURE" /bin/autopulse --help
+
+      - name: List image tags
+        id: tags
+        env:
+          PLATFORM_SUFFIX: ${{ matrix.platform.tag }}
+        run: |
+          FEATURE_SUFFIX=""
+          if [ "$FEATURE" != full ]; then
+            FEATURE_SUFFIX="-$FEATURE"
           fi
-        id: tag
+          {
+            echo "tags<<EOF"
+            for REPOSITORY in ghcr.io/dan-online/autopulse danonline/autopulse; do
+              for IMAGE_TAG in "$TAG" "$TAG_STABLE"; do
+                [ -n "$IMAGE_TAG" ] || continue
+                echo "$REPOSITORY:$IMAGE_TAG$FEATURE_SUFFIX$PLATFORM_SUFFIX"
+              done
+            done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform.target }}
-          components: rustfmt,clippy
-
-      - uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1
-        with:
-          target: ${{ matrix.platform.target }}
-
-      - name: Test binary
-        if: matrix.feature == 'full'
-        run: cargo test --locked --release --features vendored --target ${{ matrix.platform.target }} --workspace
-
-      - name: Build binary
-        if: matrix.feature == 'full'
-        run: cargo build --locked --release --features vendored --target ${{ matrix.platform.target }}
-
-      - name: Test binary
-        if: matrix.feature != 'full'
-        run: cargo test --locked --release --no-default-features --features vendored,${{ matrix.feature }} --target ${{ matrix.platform.target }} --workspace
-
-      - name: Build binary
-        if: matrix.feature != 'full'
-        run: cargo build --locked --release --no-default-features --features vendored,${{ matrix.feature }} --target ${{ matrix.platform.target }}
-
-      - name: Copy binary
-        run: |
-          cp target/${{ matrix.platform.target }}/release/autopulse ./autopulse
-
-          file ./autopulse
-
-      # "latest-platform?" tag, full feature-set
-      - name: Create Docker Image
+      # `docker push` intermittently fails on GHCR with "unknown blob", so Buildx uploads.
+      - name: Push image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        if: matrix.feature == 'full'
         with:
-          push: true
           context: .
-          tags: |
-            ghcr.io/dan-online/autopulse:${{ steps.tag.outputs.tag }}${{ matrix.platform.tag }}
-            danonline/autopulse:${{ steps.tag.outputs.tag }}${{ matrix.platform.tag }}
-            ${{ steps.tag.outputs.tag_stable && format('ghcr.io/dan-online/autopulse:{0}{1}', steps.tag.outputs.tag_stable, matrix.platform.tag) || '' }}
-            ${{ steps.tag.outputs.tag_stable && format('danonline/autopulse:{0}{1}', steps.tag.outputs.tag_stable, matrix.platform.tag) || '' }}
-          labels: ${{ steps.meta.outputs.labels }}
-          platforms: ${{ matrix.platform.name }}
-          build-args: ${{ matrix.platform.build_args }}
-
-      # "feature-platform?" tag, selected feature-set
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        if: matrix.feature != 'full'
-        with:
           push: true
-          context: .
-          tags: |
-            ghcr.io/dan-online/autopulse:${{ steps.tag.outputs.tag }}-${{ matrix.feature }}${{ matrix.platform.tag }}
-            danonline/autopulse:${{ steps.tag.outputs.tag }}-${{ matrix.feature }}${{ matrix.platform.tag }}
-            ${{ steps.tag.outputs.tag_stable && format('ghcr.io/dan-online/autopulse:{0}-{1}{2}', steps.tag.outputs.tag_stable, matrix.feature, matrix.platform.tag) || '' }}
-            ${{ steps.tag.outputs.tag_stable && format('danonline/autopulse:{0}-{1}{2}', steps.tag.outputs.tag_stable, matrix.feature, matrix.platform.tag) || '' }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          platforms: ${{ matrix.platform.name }}
-          build-args: ${{ matrix.platform.build_args }}
 
-      
-      
   manifest:
     name: Push manifest
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      
-      - name: Pull Request suffix
-        run: |
-          if [ -n "${{ github.event.number }}" ]; then
-            echo "PR number: ${{ github.event.number }}"
-            echo "tag=pr-${{ github.event.number }}" >> "$GITHUB_OUTPUT"
-          elif [ -n "${{ github.event.release.tag_name }}" ]; then
-            echo "Release tag: ${{ github.event.release.tag_name }}"
-            echo "tag=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
-            echo "tag_stable=stable" >> "$GITHUB_OUTPUT"
-          else
-            echo "Not a PR branch"
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-          fi
-        id: tag
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -224,93 +165,13 @@ jobs:
       - name: Create and push manifests
         run: |
           GHCR_BASE="ghcr.io/dan-online/autopulse"
-          DOCKERHUB_BASE="danonline/autopulse"
-          TAG="${{ steps.tag.outputs.tag }}"
-          TAG_STABLE="${{ steps.tag.outputs.tag_stable }}"
-          
-          # First, create and push all manifests to GHCR
-          # Get digests from GHCR only
-          AMD64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-amd64 | jq -r '.manifests[0].digest')
-          ARM64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-arm64 | jq -r '.manifests[0].digest')
-
-          POSTGRES_AMD64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-postgres-amd64 | jq -r '.manifests[0].digest')
-          POSTGRES_ARM64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-postgres-arm64 | jq -r '.manifests[0].digest')
-
-          SQLITE_AMD64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-sqlite-amd64 | jq -r '.manifests[0].digest')
-          SQLITE_ARM64_DIGEST=$(docker manifest inspect ${GHCR_BASE}:${TAG}-sqlite-arm64 | jq -r '.manifests[0].digest')
-
-          # Build manifests on GHCR
-          echo "Creating manifests on GHCR..."
-          
-          # Main manifest
-          docker manifest create ${GHCR_BASE}:${TAG} \
-              --amend ${GHCR_BASE}@${AMD64_DIGEST} \
-              --amend ${GHCR_BASE}@${ARM64_DIGEST}
-          
-          # Postgres manifest
-          docker manifest create ${GHCR_BASE}:${TAG}-postgres \
-              --amend ${GHCR_BASE}@${POSTGRES_AMD64_DIGEST} \
-              --amend ${GHCR_BASE}@${POSTGRES_ARM64_DIGEST}
-          
-          # SQLite manifest
-          docker manifest create ${GHCR_BASE}:${TAG}-sqlite \
-              --amend ${GHCR_BASE}@${SQLITE_AMD64_DIGEST} \
-              --amend ${GHCR_BASE}@${SQLITE_ARM64_DIGEST}
-
-          docker manifest push ${GHCR_BASE}:${TAG}-postgres
-          docker manifest push ${GHCR_BASE}:${TAG}-sqlite
-          docker manifest push ${GHCR_BASE}:${TAG}
-
-          docker buildx imagetools create \
-            --tag danonline/autopulse:${TAG} \
-            ghcr.io/dan-online/autopulse:${TAG}
-
-          docker buildx imagetools create \
-            --tag danonline/autopulse:${TAG}-postgres \
-            ghcr.io/dan-online/autopulse:${TAG}-postgres
-
-          docker buildx imagetools create \
-            --tag danonline/autopulse:${TAG}-sqlite \
-            ghcr.io/dan-online/autopulse:${TAG}-sqlite
-          
-          if [ -n "$TAG_STABLE" ]; then
-            echo "Creating stable manifests..."
-            docker manifest create ${GHCR_BASE}:${TAG_STABLE} \
-                --amend ${GHCR_BASE}@${AMD64_DIGEST} \
-                --amend ${GHCR_BASE}@${ARM64_DIGEST}
-            docker manifest create ${GHCR_BASE}:${TAG_STABLE}-postgres \
-                --amend ${GHCR_BASE}@${POSTGRES_AMD64_DIGEST} \
-                --amend ${GHCR_BASE}@${POSTGRES_ARM64_DIGEST}
-            docker manifest create ${GHCR_BASE}:${TAG_STABLE}-sqlite \
-                --amend ${GHCR_BASE}@${SQLITE_AMD64_DIGEST} \
-                --amend ${GHCR_BASE}@${SQLITE_ARM64_DIGEST}
-
-            docker manifest push ${GHCR_BASE}:${TAG_STABLE}-postgres
-            docker manifest push ${GHCR_BASE}:${TAG_STABLE}-sqlite
-            docker manifest push ${GHCR_BASE}:${TAG_STABLE}
-
-            docker buildx imagetools create \
-              --tag danonline/autopulse:${TAG_STABLE} \
-              ghcr.io/dan-online/autopulse:${TAG_STABLE}
-
-            docker buildx imagetools create \
-              --tag danonline/autopulse:${TAG_STABLE}-postgres \
-              ghcr.io/dan-online/autopulse:${TAG_STABLE}-postgres
-
-            docker buildx imagetools create \
-              --tag danonline/autopulse:${TAG_STABLE}-sqlite \
-              ghcr.io/dan-online/autopulse:${TAG_STABLE}-sqlite
-          fi
-          
-          echo "Copy images over to Docker Hub..."
-          # docker pull ${GHCR_BASE}:${TAG} -q
-          # docker pull ${GHCR_BASE}:${TAG}-postgres -q
-          # docker pull ${GHCR_BASE}:${TAG}-sqlite -q
-
-          # docker tag ${GHCR_BASE}:${TAG} ${DOCKERHUB_BASE}:${TAG}
-          # docker tag ${GHCR_BASE}:${TAG}-postgres ${DOCKERHUB_BASE}:${TAG}-postgres
-          # docker tag ${GHCR_BASE}:${TAG}-sqlite ${DOCKERHUB_BASE}:${TAG}-sqlite
-          
-          # docker push ${DOCKERHUB_BASE}:${TAG}-postgres -q
-          # docker push ${DOCKERHUB_BASE}:${TAG}-sqlite -q
-          # docker push ${DOCKERHUB_BASE}:${TAG} -q
+          for FEATURE_SUFFIX in "" -postgres -sqlite; do
+            SOURCE="${GHCR_BASE}:${TAG}${FEATURE_SUFFIX}"
+            for IMAGE_TAG in "$TAG" "$TAG_STABLE"; do
+              [ -n "$IMAGE_TAG" ] || continue
+              docker buildx imagetools create \
+                --tag "${GHCR_BASE}:${IMAGE_TAG}${FEATURE_SUFFIX}" \
+                --tag "danonline/autopulse:${IMAGE_TAG}${FEATURE_SUFFIX}" \
+                "${SOURCE}-amd64" "${SOURCE}-arm64"
+            done
+          done
