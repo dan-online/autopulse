@@ -9,6 +9,8 @@ use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::Path;
 use std::time::Duration;
 use tracing::{debug, error, info, trace, warn};
 
@@ -98,6 +100,16 @@ struct Library {
     kind: String,
     #[serde(rename = "Location")]
     location: Vec<Location>,
+}
+
+impl Library {
+    /// Whether `path` is inside one of the library's folders, not one of the folders itself.
+    fn holds(&self, path: RuntimePath<'_>) -> bool {
+        self.location.iter().any(|location| {
+            let location = RuntimePath::new(&location.path);
+            path.starts_with(location) && !path.equals(location)
+        })
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -200,6 +212,51 @@ fn trash_item_type(library_type: &str) -> Option<u8> {
 
 fn scan_directory(path: &str) -> &str {
     RuntimePath::new(path).parent_or_self().as_str()
+}
+
+async fn has_entries(directory: &Path) -> io::Result<bool> {
+    match tokio::fs::read_dir(directory).await {
+        Ok(mut entries) => Ok(entries.next_entry().await?.is_some()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Folder to scan so that Plex notices a deletion.
+///
+/// Plex takes a missing folder for unmounted storage when the folder's parent is also missing
+/// or empty, and keeps its items out of the trash (seen on Plex 1.43.6). Deleting a show's last
+/// season does this, so the scan moves up to the first folder whose parent still has entries,
+/// staying below the library's own folder. `local_path` is where autopulse sees `plex_path`;
+/// when it cannot see any of these folders, the file's own folder is scanned.
+async fn visible_scan_directory<'a>(
+    plex_path: &'a str,
+    local_path: &str,
+    library: &Library,
+) -> &'a str {
+    let file_directory = scan_directory(plex_path);
+    let mut local = Path::new(scan_directory(local_path));
+
+    if !matches!(tokio::fs::try_exists(local).await, Ok(false)) {
+        return file_directory;
+    }
+
+    let mut directory = RuntimePath::new(file_directory);
+    while library.holds(directory) {
+        let (Some(parent), Some(local_parent)) = (directory.parent(), local.parent()) else {
+            break;
+        };
+        match has_entries(local_parent).await {
+            Ok(true) => return directory.as_str(),
+            Ok(false) => (directory, local) = (parent, local_parent),
+            Err(e) => {
+                warn!("failed to read '{}': {e}", local_parent.display());
+                break;
+            }
+        }
+    }
+
+    file_directory
 }
 
 impl Plex {
@@ -523,7 +580,6 @@ impl TargetProcess for Plex {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
 
             let ev_path = ev.get_path(&self.rewrite);
-            let directory = scan_directory(&ev_path);
             let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
             if matched_libraries.is_empty() {
@@ -539,6 +595,7 @@ impl TargetProcess for Plex {
             for library in matched_libraries {
                 trace!("found library '{}' for {ev_path}", library.title);
 
+                let directory = visible_scan_directory(&ev_path, &ev.file_path, &library).await;
                 let folder = LibraryFolder {
                     library_key: library.key.clone(),
                     directory: directory.to_string(),

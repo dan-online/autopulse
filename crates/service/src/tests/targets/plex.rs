@@ -350,6 +350,43 @@ async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
     );
 }
 
+/// Processes a deletion in `Show/Season 1` with `remaining` left on disk, expecting one scan.
+async fn assert_deleted_season_scans(remaining: &[&str], scan: &'static str) {
+    let root = tempfile::tempdir().unwrap();
+    for directory in remaining {
+        std::fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    let mut ev = event("one");
+    ev.file_path = format!("{}/Show/Season 1/one.mkv", root.path().display());
+
+    assert_eq!(
+        process(
+            json!({"rewrite": {"from": root.path(), "to": "/media"}}),
+            &[&ev],
+            vec![(LIBRARIES, 200, libraries()), (scan, 200, json!({}))]
+        )
+        .await,
+        vec!["one"]
+    );
+}
+
+#[tokio::test]
+async fn scans_the_show_when_its_last_season_is_deleted() {
+    assert_deleted_season_scans(&["Show"], SCAN).await;
+    assert_deleted_season_scans(&["Other Show"], SCAN).await;
+}
+
+#[tokio::test]
+async fn scans_the_season_when_plex_can_notice_the_deletion_there() {
+    const SEASON_SCAN: &str =
+        "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FShow%2FSeason+1";
+
+    assert_deleted_season_scans(&["Show/Season 1"], SEASON_SCAN).await;
+    assert_deleted_season_scans(&["Show/Season 2"], SEASON_SCAN).await;
+    // An empty library folder means its storage may be unmounted.
+    assert_deleted_season_scans(&[], SEASON_SCAN).await;
+}
+
 #[tokio::test]
 async fn unmatched_path_does_not_empty_trash() {
     let mut ev = event("one");
