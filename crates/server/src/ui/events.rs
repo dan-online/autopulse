@@ -5,7 +5,7 @@ use actix_web::{
     HttpRequest, Result,
 };
 use autopulse_service::manager::PulseManager;
-use maud::{html, Markup};
+use maud::{html, Html};
 use serde::Deserialize;
 
 use crate::ui::{
@@ -29,7 +29,7 @@ fn default_page() -> u64 {
 
 /// `outerHTML` swap target for filter and search. Search input is
 /// `hx-preserve`d so focus survives swaps.
-async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Markup> {
+async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html> {
     let status = q.status.as_deref().filter(|s| !s.is_empty());
     let search = q.search.as_deref().filter(|s| !s.is_empty());
     // Normalize once so the rows fragment and the load-more URL agree on
@@ -152,7 +152,7 @@ fn stats_cards(
     stats: &autopulse_service::manager::Stats,
     status: Option<&str>,
     search: Option<&str>,
-) -> Markup {
+) -> Html {
     let cards: [(_, i64, _, icondata::Icon, Option<&str>); 5] = [
         (
             "Pending",
@@ -226,7 +226,7 @@ pub async fn events_page(
     _user: SessionUser,
     csrf: CsrfToken,
     req: HttpRequest,
-) -> Result<Markup> {
+) -> Result<Html> {
     let section = events_section(&manager, &q).await?;
     if req.headers().contains_key("HX-Request") {
         Ok(section)
@@ -242,7 +242,7 @@ pub async fn events_stats(
     manager: Data<PulseManager>,
     q: Query<EventsQuery>,
     _user: SessionUser,
-) -> Result<Markup> {
+) -> Result<Html> {
     let status = q.status.as_deref().filter(|s| !s.is_empty());
     let search = q.search.as_deref().filter(|s| !s.is_empty());
     let base = manager.settings.app.base_path.as_str();
@@ -262,7 +262,7 @@ pub async fn events_rows(
     _user: SessionUser,
     csrf: CsrfToken,
     req: HttpRequest,
-) -> Result<Markup> {
+) -> Result<Html> {
     if !req.headers().contains_key("HX-Request") {
         let ctx = ctx(&manager, &csrf.0);
         return Ok(layout::page(
@@ -298,7 +298,7 @@ pub async fn event_retry(
     _user: SessionUser,
     csrf: CsrfToken,
     req: HttpRequest,
-) -> Result<Markup> {
+) -> Result<Html> {
     csrf::require_header(&req, &csrf)?;
     let ev = manager
         .reschedule_event(&id)

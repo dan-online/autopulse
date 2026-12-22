@@ -7,7 +7,7 @@ use actix_web::{
     Error, FromRequest, HttpRequest, HttpResponse, Responder, Result,
 };
 use autopulse_service::{manager::PulseManager, settings::auth::Auth};
-use maud::{html, Markup, DOCTYPE};
+use maud::{html, Html, DOCTYPE};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -165,7 +165,7 @@ pub struct LoginQuery {
     pub error: Option<String>,
 }
 
-fn login_page_markup(base: &str, error: Option<&str>) -> Markup {
+fn login_page_markup(base: &str, error: Option<&str>) -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {

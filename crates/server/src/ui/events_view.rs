@@ -1,5 +1,5 @@
 use autopulse_database::models::{ProcessStatus, ScanEvent};
-use maud::{html, Markup};
+use maud::{html, Html};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 use crate::ui::csrf::HEADER_NAME;
@@ -11,7 +11,7 @@ pub fn retry_hx_headers() -> String {
     )
 }
 
-pub fn event_row(base: &str, ev: &ScanEvent) -> Markup {
+pub fn event_row(base: &str, ev: &ScanEvent) -> Html {
     let status: ProcessStatus = ev.process_status.parse().unwrap_or(ProcessStatus::Pending);
     let status_str: &'static str = status.into();
 
@@ -53,14 +53,14 @@ pub fn event_row(base: &str, ev: &ScanEvent) -> Markup {
     }
 }
 
-pub fn event_rows(base: &str, events: &[ScanEvent]) -> Markup {
+pub fn event_rows(base: &str, events: &[ScanEvent]) -> Html {
     html! { @for ev in events { (event_row(base, ev)) } }
 }
 
 /// Uses `beforeend` into tbody, not `outerHTML` on the row: swapping a
 /// bare `<tr>` via `outerHTML` dissolves the parent `<tbody>`, breaking
 /// the `#events-body` SSE/filter target.
-pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_page: u64) -> Markup {
+pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_page: u64) -> Html {
     // Encode `status` too: an attacker-crafted `?status=%26page%3D999` would
     // otherwise corrupt the infinite-scroll URL.
     let query = match (status, search.filter(|s| !s.is_empty())) {
@@ -99,7 +99,7 @@ pub fn rows_page(
     search: Option<&str>,
     page: u64,
     page_size: u8,
-) -> Markup {
+) -> Html {
     html! {
         (event_rows(base, events))
         @if events.len() as u8 == page_size {

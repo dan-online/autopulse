@@ -9,7 +9,7 @@ use autopulse_service::{
     manager::PulseManager,
     settings::{rewrite::Rewrite, webhooks::EventType},
 };
-use maud::{html, Markup};
+use maud::{html, Html};
 use serde::Deserialize;
 
 use crate::ui::{
@@ -73,12 +73,7 @@ fn trigger_names(manager: &PulseManager) -> Vec<String> {
     names
 }
 
-fn render_form(
-    manager: &PulseManager,
-    csrf: &str,
-    q: &AddQuery,
-    preview: Markup,
-) -> Result<Markup> {
+fn render_form(manager: &PulseManager, csrf: &str, q: &AddQuery, preview: Html) -> Result<Html> {
     let ctx_ = ctx(manager, csrf);
     let base = ctx_.base;
     let path = q.path.as_deref().unwrap_or("");
@@ -164,7 +159,7 @@ fn preview_path(resolved: &Resolved, path: &str) -> (String, bool) {
     (path.to_string(), false)
 }
 
-fn preview_fragment(resolved: &Resolved, path: &str, exists: bool) -> Markup {
+fn preview_fragment(resolved: &Resolved, path: &str, exists: bool) -> Html {
     let path = path.trim();
 
     let (rewritten, had_rewrite) = preview_path(resolved, path);
@@ -200,7 +195,7 @@ fn preview_fragment(resolved: &Resolved, path: &str, exists: bool) -> Markup {
 
 /// Probes filesystem on the blocking pool; `Path::exists()` would stall
 /// an actix worker on slow mounts.
-async fn preview(manager: &PulseManager, q: &AddQuery) -> Markup {
+async fn preview(manager: &PulseManager, q: &AddQuery) -> Html {
     let trimmed = q.path.as_deref().unwrap_or("").trim();
     if trimmed.is_empty() {
         return html! {
@@ -224,7 +219,7 @@ pub async fn add_preview(
     manager: Data<PulseManager>,
     q: Query<AddQuery>,
     _user: SessionUser,
-) -> Markup {
+) -> Html {
     preview(&manager, &q).await
 }
 
@@ -234,7 +229,7 @@ pub async fn add_page(
     q: Query<AddQuery>,
     _user: SessionUser,
     csrf: CsrfToken,
-) -> Result<Markup> {
+) -> Result<Html> {
     let preview = preview(&manager, &q).await;
     render_form(&manager, &csrf.0, &q, preview)
 }

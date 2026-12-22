@@ -1,9 +1,9 @@
+use actix_sse::{self as sse, Sse};
 use actix_web::{
     get,
     web::{Data, Query},
     Responder,
 };
-use actix_web_lab::sse::{self, Sse};
 use autopulse_database::models::ScanEvent;
 use autopulse_service::manager::{EventBroadcast, PulseManager};
 use serde::Deserialize;

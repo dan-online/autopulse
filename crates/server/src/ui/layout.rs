@@ -1,4 +1,4 @@
-use maud::{html, Markup, PreEscaped, DOCTYPE};
+use maud::{html, Html, DOCTYPE};
 
 /// Content hash from `build.rs`, appended as `?v=...` to asset URLs for cache-busting.
 pub const ASSETS_V: &str = env!("ASSETS_VERSION");
@@ -8,7 +8,7 @@ pub struct Ctx<'a> {
     pub csrf: &'a str,
 }
 
-pub fn page(ctx: &Ctx<'_>, title: &str, nav: &str, content: Markup) -> Markup {
+pub fn page(ctx: &Ctx<'_>, title: &str, nav: &str, content: Html) -> Html {
     let base = ctx.base;
     html! {
         (DOCTYPE)
@@ -73,8 +73,8 @@ pub fn page(ctx: &Ctx<'_>, title: &str, nav: &str, content: Markup) -> Markup {
 }
 
 /// Formats `[data-num]` elements with locale thousands separators; idempotent across HTMX swaps.
-fn num_format_script() -> Markup {
-    PreEscaped(
+fn num_format_script() -> Html {
+    Html::from_already_escaped_const(
         r#"<script>
 (function () {
   function fmt() {
@@ -91,15 +91,15 @@ fn num_format_script() -> Markup {
   else document.addEventListener('DOMContentLoaded', fmt);
   document.body.addEventListener('htmx:afterSwap', fmt);
 })();
-</script>"#
-            .to_string(),
+</script>"#,
     )
 }
 
 /// Drives the rail Live indicator from HTMX SSE lifecycle events.
 /// Pages without the events table stay Idle.
-fn bus_status_script() -> Markup {
-    PreEscaped(r#"<script>
+fn bus_status_script() -> Html {
+    Html::from_already_escaped_const(
+        r#"<script>
 (function () {
   function set(state) {
     var dot = document.getElementById('bus-dot');
@@ -123,11 +123,12 @@ fn bus_status_script() -> Markup {
   document.body.addEventListener('htmx:sseError', scheduleOffline);
   document.body.addEventListener('htmx:sseClose', scheduleOffline);
 })();
-</script>"#.to_string())
+</script>"#,
+    )
 }
 
-fn rail_drawer_script() -> Markup {
-    PreEscaped(
+fn rail_drawer_script() -> Html {
+    Html::from_already_escaped_const(
         r#"<script>
 (function () {
   var toggle = document.getElementById('rail-toggle');
@@ -149,12 +150,11 @@ fn rail_drawer_script() -> Markup {
     if (e.key === 'Escape') set(false);
   });
 })();
-</script>"#
-            .to_string(),
+</script>"#,
     )
 }
 
-fn rail_link(base: &str, href: &str, label: &str, ico: icondata::Icon, active: bool) -> Markup {
+fn rail_link(base: &str, href: &str, label: &str, ico: icondata::Icon, active: bool) -> Html {
     html! {
         a.rail__link.is-active[active] href={ (base) (href) } {
             span.rail__link-icon { (icon(ico, 16)) }
@@ -163,7 +163,7 @@ fn rail_link(base: &str, href: &str, label: &str, ico: icondata::Icon, active: b
     }
 }
 
-pub fn icon(ico: icondata::Icon, size: u16) -> Markup {
+pub fn icon(ico: icondata::Icon, size: u16) -> Html {
     html! {
         svg
             viewBox=[ico.view_box]
@@ -175,7 +175,7 @@ pub fn icon(ico: icondata::Icon, size: u16) -> Markup {
             stroke-linejoin=[ico.stroke_linejoin]
             aria-hidden="true"
         {
-            (PreEscaped(ico.data))
+            (Html::from_already_escaped_const(ico.data))
         }
     }
 }

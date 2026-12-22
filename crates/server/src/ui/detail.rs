@@ -7,7 +7,7 @@ use actix_web::{
 use autopulse_database::models::{ProcessStatus, ScanEvent};
 use autopulse_service::manager::PulseManager;
 use chrono::NaiveDateTime;
-use maud::{html, Markup, PreEscaped};
+use maud::{html, Html};
 
 use crate::ui::{
     auth::{ctx, SessionUser},
@@ -21,7 +21,7 @@ pub async fn event_detail(
     id: Path<String>,
     _user: SessionUser,
     csrf: CsrfToken,
-) -> Result<Markup> {
+) -> Result<Html> {
     let ev = manager
         .get_event(&id)
         .await
@@ -191,8 +191,8 @@ pub async fn event_detail(
 /// Live relative-time updater. Runs once on load, refreshes every second,
 /// and re-runs after any HTMX swap (SSE-triggered content refresh).
 /// Guards against duplicate intervals and self-clears when navigated away.
-fn relative_time_script() -> Markup {
-    PreEscaped(
+fn relative_time_script() -> Html {
+    Html::from_already_escaped_const(
         r#"<script>
 (function(){
 if(window.__detailRelTimer)clearInterval(window.__detailRelTimer);
@@ -224,12 +224,11 @@ if(!window.__detailSwapBound){
   window.__detailSwapBound=true;
 }
 })();
-</script>"#
-            .to_string(),
+</script>"#,
     )
 }
 
-fn pipeline_step(label: &str, state: &str) -> Markup {
+fn pipeline_step(label: &str, state: &str) -> Html {
     html! {
         div.detail__pipe-step
             .is-done[state == "done"]
@@ -250,7 +249,7 @@ fn pipeline_step(label: &str, state: &str) -> Markup {
     }
 }
 
-fn kv(label: &str, value: Markup) -> Markup {
+fn kv(label: &str, value: Html) -> Html {
     html! {
         div.detail__kv {
             dt.detail__kv-dt { (label) }
@@ -261,7 +260,7 @@ fn kv(label: &str, value: Markup) -> Markup {
 
 /// All `NaiveDateTime` values in the database are stored as UTC
 /// (via `chrono::Utc::now().naive_utc()`), so the `Z` suffix is correct.
-fn kv_ts(label: &str, ts: &Option<NaiveDateTime>) -> Markup {
+fn kv_ts(label: &str, ts: &Option<NaiveDateTime>) -> Html {
     kv(
         label,
         match ts {
