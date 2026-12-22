@@ -103,7 +103,6 @@ struct Library {
 }
 
 impl Library {
-    /// Whether `path` is inside one of the library's folders, not one of the folders itself.
     fn holds(&self, path: RuntimePath<'_>) -> bool {
         self.location.iter().any(|location| {
             let location = RuntimePath::new(&location.path);
@@ -222,13 +221,7 @@ async fn has_entries(directory: &Path) -> io::Result<bool> {
     }
 }
 
-/// Folder to scan so that Plex notices a deletion.
-///
-/// Plex takes a missing folder for unmounted storage when the folder's parent is also missing
-/// or empty, and keeps its items out of the trash (seen on Plex 1.43.6). Deleting a show's last
-/// season does this, so the scan moves up to the first folder whose parent still has entries,
-/// staying below the library's own folder. `local_path` is where autopulse sees `plex_path`;
-/// when it cannot see any of these folders, the file's own folder is scanned.
+/// Plex ignores a missing folder whose parent is also missing or empty, so scan further up.
 async fn visible_scan_directory<'a>(
     plex_path: &'a str,
     local_path: &str,

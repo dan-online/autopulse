@@ -350,7 +350,6 @@ async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
     );
 }
 
-/// Processes a deletion in `Show/Season 1` with `remaining` left on disk, expecting one scan.
 async fn assert_deleted_season_scans(remaining: &[&str], scan: &'static str) {
     let root = tempfile::tempdir().unwrap();
     for directory in remaining {
@@ -383,7 +382,7 @@ async fn scans_the_season_when_plex_can_notice_the_deletion_there() {
 
     assert_deleted_season_scans(&["Show/Season 1"], SEASON_SCAN).await;
     assert_deleted_season_scans(&["Show/Season 2"], SEASON_SCAN).await;
-    // An empty library folder means its storage may be unmounted.
+    // possibly unmounted
     assert_deleted_season_scans(&[], SEASON_SCAN).await;
 }
 
