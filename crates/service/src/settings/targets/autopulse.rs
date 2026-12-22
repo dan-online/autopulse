@@ -1,7 +1,5 @@
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::Timer;
+use crate::settings::options::TargetOptions;
 use crate::settings::{auth::Auth, targets::TargetProcess};
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::get_url;
@@ -17,16 +15,11 @@ pub struct Autopulse {
     pub auth: Auth,
     /// Trigger to hit (must be type: manual) (default: manual)
     pub trigger: Option<String>,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 impl Autopulse {
@@ -49,7 +42,7 @@ impl Autopulse {
         let mut url = get_url(&self.url)?.join(&format!("triggers/{trigger}"))?;
 
         url.query_pairs_mut()
-            .append_pair("path", &ev.get_path(&self.rewrite));
+            .append_pair("path", &ev.get_path(&self.options.rewrite));
 
         if let Some(hash) = &ev.file_hash {
             url.query_pairs_mut().append_pair("hash", hash);
@@ -67,7 +60,7 @@ impl TargetProcess for Autopulse {
             match self.scan(ev).await {
                 Ok(()) => {
                     succeeded.push(ev.id.clone());
-                    debug!("file scanned: {}", ev.get_path(&self.rewrite));
+                    debug!("file scanned: {}", ev.get_path(&self.options.rewrite));
                 }
                 Err(e) => {
                     error!("error scanning file: {}", e);

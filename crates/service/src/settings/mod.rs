@@ -52,6 +52,9 @@ pub mod auth;
 /// ```
 pub mod opts;
 
+/// Options shared by every trigger, and by every target
+pub mod options;
+
 /// Path-level include/exclude filters for triggers and targets.
 pub mod path_filter;
 
@@ -110,15 +113,7 @@ pub mod webhooks;
 pub fn default_triggers() -> HashMap<String, Trigger> {
     let mut triggers = HashMap::new();
 
-    triggers.insert(
-        "manual".to_string(),
-        Trigger::Manual(Manual {
-            rewrite: None,
-            timer: None,
-            excludes: vec![],
-            filter: Default::default(),
-        }),
-    );
+    triggers.insert("manual".to_string(), Trigger::Manual(Manual::default()));
 
     triggers
 }
@@ -173,6 +168,11 @@ pub enum ConfigDiagnostic {
         cwd: PathBuf,
         searched: Vec<PathBuf>,
     },
+    /// An option of a trigger or target that nothing reads, usually a typo
+    UnknownOption {
+        /// Where the option was set, e.g. `targets.plex.refesh`
+        key: String,
+    },
 }
 
 impl ConfigDiagnostic {
@@ -199,6 +199,9 @@ impl ConfigDiagnostic {
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>(),
                 );
+            }
+            Self::UnknownOption { key } => {
+                tracing::warn!(target: "autopulse", "ignoring unknown option '{key}', is it misspelled?");
             }
         }
     }
@@ -327,11 +330,40 @@ impl Settings {
 
         let mut settings: Self = fig.extract().map_err(|e| anyhow::anyhow!(e))?;
         settings.normalize()?;
+        diagnostics.extend(
+            settings
+                .unknown_options()
+                .into_iter()
+                .map(|key| ConfigDiagnostic::UnknownOption { key }),
+        );
 
         Ok(LoadedSettings {
             settings,
             diagnostics,
         })
+    }
+
+    /// The full keys of trigger and target options that nothing reads, sorted.
+    fn unknown_options(&self) -> Vec<String> {
+        let triggers = self
+            .triggers
+            .iter()
+            .map(|(name, trigger)| (format!("triggers.{name}"), &trigger.options().unknown));
+        let targets = self
+            .targets
+            .iter()
+            .map(|(name, target)| (format!("targets.{name}"), &target.options().unknown));
+
+        let mut keys: Vec<_> = triggers
+            .chain(targets)
+            .flat_map(|(section, unknown)| {
+                unknown
+                    .keys()
+                    .map(move |option| format!("{section}.{option}"))
+            })
+            .collect();
+        keys.sort();
+        keys
     }
 
     /// Emits an INFO-level summary of the effective config shape at startup.
@@ -355,15 +387,8 @@ impl Settings {
 
     pub fn add_default_manual_trigger(&mut self) -> anyhow::Result<()> {
         if !self.triggers.contains_key("manual") {
-            self.triggers.insert(
-                "manual".to_string(),
-                Trigger::Manual(Manual {
-                    rewrite: None,
-                    timer: None,
-                    excludes: vec![],
-                    filter: Default::default(),
-                }),
-            );
+            self.triggers
+                .insert("manual".to_string(), Trigger::Manual(Manual::default()));
         }
 
         Ok(())
@@ -509,6 +534,34 @@ mod tests {
                 .unwrap()
                 .rewrite_path("/tv/Show".to_string()),
             "/media/tv/Show"
+        );
+    }
+
+    #[test]
+    fn unknown_options_are_reported_by_their_full_key() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "triggers": {
+                "sonarr": { "type": "sonarr", "timer": { "wait": 1 }, "event_timers": {} },
+                "manual": { "type": "manual", "event_timers": {}, "exclude": ["plex"] }
+            },
+            "targets": {
+                "plex": {
+                    "type": "plex", "url": "http://x", "token": "t",
+                    "refresh": true, "request": {}, "filter": {}, "refesh": true
+                },
+                "list": { "type": "command", "raw": "true", "timeout": 5, "time_out": 5 }
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(
+            settings.unknown_options(),
+            [
+                "targets.list.time_out",
+                "targets.plex.refesh",
+                "triggers.manual.event_timers",
+                "triggers.manual.exclude",
+            ]
         );
     }
 

@@ -1,8 +1,6 @@
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use anyhow::Context;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
@@ -16,16 +14,11 @@ use tracing::{debug, error, trace};
 pub struct FileFlows {
     /// URL to the `FileFlows` server
     pub url: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Hash, Debug)]
@@ -123,7 +116,7 @@ impl FileFlows {
 
         let url = get_url(&self.url)?.join("api/library-file/search")?;
         let req = FileFlowsSearchRequest {
-            path: ev.get_path(&self.rewrite),
+            path: ev.get_path(&self.options.rewrite),
             limit: 1,
         };
 
@@ -163,7 +156,10 @@ impl FileFlows {
 
         let req = FileFlowsManuallyAddRequest {
             flow_uid: flow.uid.clone(),
-            files: files.iter().map(|ev| ev.get_path(&self.rewrite)).collect(),
+            files: files
+                .iter()
+                .map(|ev| ev.get_path(&self.options.rewrite))
+                .collect(),
             custom_variables: HashMap::new(),
         };
 
@@ -185,7 +181,7 @@ impl TargetProcess for FileFlows {
             let files = evs
                 .iter()
                 .filter_map(|ev| {
-                    let event_path = ev.get_path(&self.rewrite);
+                    let event_path = ev.get_path(&self.options.rewrite);
                     let library_path = library.path.as_deref()?;
 
                     path_in_library(&event_path, library_path).then_some(*ev)
@@ -212,7 +208,7 @@ impl TargetProcess for FileFlows {
             let mut library_files = HashMap::new();
 
             for ev in evs {
-                let event_path = ev.get_path(&self.rewrite);
+                let event_path = ev.get_path(&self.options.rewrite);
                 if RuntimePath::new(&event_path).is_directory() {
                     succeeded.push(ev.id.clone());
                     continue;
@@ -251,7 +247,7 @@ impl TargetProcess for FileFlows {
                 {
                     Ok(()) => {
                         for (ev, _) in &processed {
-                            debug!("reprocessed file: {}", ev.get_path(&self.rewrite));
+                            debug!("reprocessed file: {}", ev.get_path(&self.options.rewrite));
                         }
                         succeeded.extend(processed.iter().map(|(ev, _)| ev.id.clone()));
                     }
@@ -269,7 +265,10 @@ impl TargetProcess for FileFlows {
                 {
                     Ok(()) => {
                         for (ev, _) in &not_processed {
-                            debug!("manually added file: {}", ev.get_path(&self.rewrite));
+                            debug!(
+                                "manually added file: {}",
+                                ev.get_path(&self.options.rewrite)
+                            );
                         }
                         succeeded.extend(not_processed.iter().map(|(ev, _)| ev.id.clone()));
                     }

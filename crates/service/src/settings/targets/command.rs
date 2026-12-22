@@ -1,7 +1,5 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -19,13 +17,8 @@ pub struct Command {
     ///
     /// Example: `5`
     pub timeout: Option<u64>,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -63,7 +56,7 @@ impl TryFrom<ProgramConfig> for Program {
 
 impl Command {
     pub async fn run(&self, ev: &ScanEvent) -> anyhow::Result<()> {
-        let ev_path = ev.get_path(&self.rewrite);
+        let ev_path = ev.get_path(&self.options.rewrite);
 
         let mut command = match &self.program {
             Program::Path(path) => {
@@ -102,7 +95,11 @@ impl TargetProcess for Command {
 
         for ev in evs {
             if let Err(e) = self.run(ev).await {
-                error!("failed to process '{}': {}", ev.get_path(&self.rewrite), e);
+                error!(
+                    "failed to process '{}': {}",
+                    ev.get_path(&self.options.rewrite),
+                    e
+                );
             } else {
                 succeeded.push(ev.id.clone());
             }

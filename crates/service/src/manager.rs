@@ -366,6 +366,7 @@ impl PulseManager {
         for (name, trigger) in settings.triggers.clone() {
             if let Trigger::Notify(service) = trigger {
                 let timer = service
+                    .options
                     .timer
                     .clone()
                     .unwrap_or_default()

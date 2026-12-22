@@ -1,7 +1,5 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
@@ -17,16 +15,11 @@ pub struct Radarr {
     pub url: String,
     /// API token for the Radarr server
     pub token: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Deserialize, Debug)]
@@ -81,7 +74,7 @@ impl Radarr {
         let movies = res.json::<Vec<RadarrMovie>>().await?;
 
         for ev in evs {
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
 
             if let Some(movie_id) = matching_movie_id(&ev_path, &movies) {
                 to_be_refreshed

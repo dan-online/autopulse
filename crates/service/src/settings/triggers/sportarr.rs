@@ -1,46 +1,15 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::{EventTimers, Timer};
-use crate::settings::triggers::{TriggerConfig, TriggerRequest};
+use crate::settings::options::TriggerOptions;
+use crate::settings::timer::EventTimers;
+use crate::settings::triggers::TriggerRequest;
 use autopulse_utils::join_path;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Sportarr {
-    /// Rewrite path
-    pub rewrite: Option<Rewrite>,
-    /// Timer settings
-    pub timer: Option<Timer>,
-    /// Targets to ignore
-    #[serde(default)]
-    pub excludes: Vec<String>,
-    /// Path filter matched against the rewritten file path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// Event-specific timers
     pub event_timers: Option<EventTimers>,
-}
-
-impl TriggerConfig for Sportarr {
-    fn rewrite(&self) -> Option<&Rewrite> {
-        self.rewrite.as_ref()
-    }
-
-    fn timer(&self) -> Option<&Timer> {
-        self.timer.as_ref()
-    }
-
-    fn excludes(&self) -> &Vec<String> {
-        &self.excludes
-    }
-
-    fn filter(&self) -> &PathFilter {
-        &self.filter
-    }
-
-    fn event_timers(&self) -> Option<&EventTimers> {
-        self.event_timers.as_ref()
-    }
+    #[serde(flatten)]
+    pub options: TriggerOptions,
 }
 
 #[derive(Deserialize, Clone)]

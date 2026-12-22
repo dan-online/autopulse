@@ -1,7 +1,5 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::get_url;
 use serde::{Deserialize, Serialize};
@@ -14,16 +12,11 @@ pub struct Tdarr {
     pub url: String,
     /// Library ID for the Tdarr server
     pub db_id: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Serialize)]
@@ -65,7 +58,10 @@ impl Tdarr {
             data: Data {
                 scan_config: ScanConfig {
                     db_id: self.db_id.clone(),
-                    array_or_path: evs.iter().map(|ev| ev.get_path(&self.rewrite)).collect(),
+                    array_or_path: evs
+                        .iter()
+                        .map(|ev| ev.get_path(&self.options.rewrite))
+                        .collect(),
                     mode: "scanFolderWatcher".to_string(),
                 },
             },

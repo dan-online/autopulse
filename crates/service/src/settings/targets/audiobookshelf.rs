@@ -1,8 +1,6 @@
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
@@ -15,16 +13,11 @@ pub struct Audiobookshelf {
     pub url: String,
     /// API token for Audiobookshelf Server (see https://www.audiobookshelf.org/guides/api-keys)
     pub token: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +68,7 @@ impl Audiobookshelf {
             .header("Content-Type", "application/json")
             .json(&serde_json::json!({
                 "libraryId": library_id,
-                "path": ev.get_path(&self.rewrite),
+                "path": ev.get_path(&self.options.rewrite),
                 // audiobookshelf will scan for the changes so del/rename *should* be handled
                 // https://github.com/mikiher/audiobookshelf/blob/master/server/Watcher.js#L268
                 "type": "add"
@@ -110,7 +103,7 @@ impl TargetProcess for Audiobookshelf {
         }
 
         for ev in evs {
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
             let Some(library_id) = matching_library_id(&ev_path, &libraries) else {
                 error!("no library found for {ev_path}");
                 continue;

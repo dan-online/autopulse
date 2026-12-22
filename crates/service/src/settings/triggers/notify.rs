@@ -1,7 +1,4 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::Timer;
-use crate::settings::triggers::TriggerConfig;
+use crate::settings::options::TriggerOptions;
 use autopulse_utils::Pattern;
 use notify_debouncer_full::{
     new_debouncer_opt,
@@ -48,8 +45,6 @@ impl NotifyBackend {
 pub struct Notify {
     /// Paths to monitor
     pub paths: Vec<String>,
-    /// Rewrite path
-    pub rewrite: Option<Rewrite>,
     /// Recursive monitoring (default: true)
     pub recursive: Option<bool>,
     /// Backend to use
@@ -60,34 +55,10 @@ pub struct Notify {
     /// Filter by regex
     pub filters: Option<Vec<Pattern>>,
 
-    /// Targets to exclude
-    #[serde(default)]
-    pub excludes: Vec<String>,
-    /// Path filter matched against the rewritten file path.
-    #[serde(default)]
-    pub filter: PathFilter,
-    /// Timer
-    pub timer: Option<Timer>,
     /// Debounce timeout in seconds (default: 2)
     pub debounce: Option<u64>,
-}
-
-impl TriggerConfig for Notify {
-    fn rewrite(&self) -> Option<&Rewrite> {
-        self.rewrite.as_ref()
-    }
-
-    fn timer(&self) -> Option<&Timer> {
-        self.timer.as_ref()
-    }
-
-    fn excludes(&self) -> &Vec<String> {
-        &self.excludes
-    }
-
-    fn filter(&self) -> &PathFilter {
-        &self.filter
-    }
+    #[serde(flatten)]
+    pub options: TriggerOptions,
 }
 
 impl Notify {
@@ -109,11 +80,11 @@ impl Notify {
             }
         }
 
-        if let Some(rewrite) = &self.rewrite {
+        if let Some(rewrite) = &self.options.rewrite {
             path = rewrite.rewrite_path(path);
         }
 
-        if !self.filter.allows(&path) {
+        if !self.options.filter.allows(&path) {
             trace!("notify trigger filtered path '{path}'");
             return Ok(());
         }

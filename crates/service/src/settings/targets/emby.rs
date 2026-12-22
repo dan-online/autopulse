@@ -1,6 +1,5 @@
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use anyhow::Context;
@@ -45,24 +44,19 @@ pub struct Emby {
     /// Only applies when `metadata_refresh_mode` is `full_refresh`.
     #[serde(default)]
     pub replace_all_images: bool,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
     /// Seconds a folder must go without new files before this target processes it (default: 0)
     ///
     /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
     /// files that keep arriving keep the folder waiting.
     pub debounce: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
     /// How library locations are compared to incoming paths. Default `case_sensitive`.
     #[serde(default)]
     pub path_match: PathMatch,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 /// How library locations are compared to incoming paths.
@@ -281,7 +275,7 @@ impl Emby {
         while let Some(item) = rx.recv().await {
             if let Some(ev) = events
                 .iter()
-                .find(|ev| item.path == Some(ev.get_path(&self.rewrite)))
+                .find(|ev| item.path == Some(ev.get_path(&self.options.rewrite)))
             {
                 found_in_library.push((*ev, item.clone()));
                 not_found_in_library.retain(|&e| e.id != ev.id);
@@ -322,7 +316,7 @@ impl Emby {
         let updates = ev
             .iter()
             .map(|ev| UpdateRequest {
-                path: ev.get_path(&self.rewrite),
+                path: ev.get_path(&self.options.rewrite),
                 update_type: "Modified".to_string(),
             })
             .collect();
@@ -378,7 +372,7 @@ impl TargetProcess for Emby {
 
         if self.refresh_metadata {
             for ev in evs {
-                let ev_path = ev.get_path(&self.rewrite);
+                let ev_path = ev.get_path(&self.options.rewrite);
 
                 let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
@@ -476,10 +470,8 @@ mod tests {
             refresh_metadata: true,
             replace_all_metadata: true,
             replace_all_images: false,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
             path_match: PathMatch::default(),
         }

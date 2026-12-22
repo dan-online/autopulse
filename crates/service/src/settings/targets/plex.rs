@@ -1,6 +1,5 @@
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use anyhow::Context;
@@ -33,21 +32,16 @@ pub struct Plex {
     /// and logged (default: 100)
     #[serde(default = "default_empty_trash_max_items")]
     pub empty_trash_max_items: usize,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
     /// Seconds a folder must go without new files before this target processes it (default: 0)
     ///
     /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
     /// files that keep arriving keep the folder waiting.
     pub debounce: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -474,7 +468,7 @@ impl TargetProcess for Plex {
         for ev in evs {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
 
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
             let directory = scan_directory(&ev_path);
             let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
@@ -640,10 +634,8 @@ mod tests {
             analyze: false,
             empty_trash: false,
             empty_trash_max_items: 100,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
         }
     }
@@ -686,10 +678,8 @@ mod tests {
             analyze: false,
             empty_trash: false,
             empty_trash_max_items: 100,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
         };
 

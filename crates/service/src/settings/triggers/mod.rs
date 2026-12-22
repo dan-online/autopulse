@@ -299,7 +299,7 @@ pub mod sportarr;
 /// See [`Tdarr`] for all options and [`TdarrRequest`] for the JSON body
 pub mod tdarr;
 
-use crate::settings::path_filter::PathFilter;
+use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
 use crate::settings::timer::Timer;
 use crate::settings::{rewrite::Rewrite, triggers::autoscan::Autoscan};
@@ -324,16 +324,6 @@ pub trait TriggerRequest {
     fn paths(&self) -> Vec<(String, bool)>;
 }
 
-pub trait TriggerConfig {
-    fn rewrite(&self) -> Option<&Rewrite>;
-    fn timer(&self) -> Option<&Timer>;
-    fn excludes(&self) -> &Vec<String>;
-    fn filter(&self) -> &PathFilter;
-    fn event_timers(&self) -> Option<&EventTimers> {
-        None
-    }
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Trigger {
@@ -350,37 +340,47 @@ pub enum Trigger {
 }
 
 impl Trigger {
-    fn as_config(&self) -> &dyn TriggerConfig {
+    pub fn options(&self) -> &TriggerOptions {
         match self {
-            Self::Manual(trigger) | Self::Bazarr(trigger) => trigger,
-            Self::Autoscan(trigger) => trigger,
-            Self::Radarr(trigger) => trigger,
-            Self::Sonarr(trigger) => trigger,
-            Self::Sportarr(trigger) => trigger,
-            Self::Tdarr(trigger) => trigger,
-            Self::Lidarr(trigger) => trigger,
-            Self::Readarr(trigger) => trigger,
-            Self::Notify(trigger) => trigger,
+            Self::Manual(trigger) | Self::Bazarr(trigger) => &trigger.options,
+            Self::Autoscan(trigger) => &trigger.options,
+            Self::Radarr(trigger) => &trigger.options,
+            Self::Sonarr(trigger) => &trigger.options,
+            Self::Sportarr(trigger) => &trigger.options,
+            Self::Tdarr(trigger) => &trigger.options,
+            Self::Lidarr(trigger) => &trigger.options,
+            Self::Readarr(trigger) => &trigger.options,
+            Self::Notify(trigger) => &trigger.options,
+        }
+    }
+
+    fn event_timers(&self) -> Option<&EventTimers> {
+        match self {
+            Self::Radarr(trigger) => trigger.event_timers.as_ref(),
+            Self::Sonarr(trigger) => trigger.event_timers.as_ref(),
+            Self::Sportarr(trigger) => trigger.event_timers.as_ref(),
+            Self::Lidarr(trigger) => trigger.event_timers.as_ref(),
+            Self::Readarr(trigger) => trigger.event_timers.as_ref(),
+            Self::Manual(_)
+            | Self::Bazarr(_)
+            | Self::Autoscan(_)
+            | Self::Tdarr(_)
+            | Self::Notify(_) => None,
         }
     }
 
     pub fn get_rewrite(&self) -> Option<&Rewrite> {
-        self.as_config().rewrite()
+        self.options().rewrite.as_ref()
     }
 
     pub fn get_timer(&self, event_name: Option<String>) -> Timer {
-        let config = self.as_config();
-        let mut base_timer = config.timer().cloned().unwrap_or_default();
+        let base_timer = self.options().timer.clone().unwrap_or_default();
+        let event_timer = event_name.and_then(|event| self.event_timers()?.get(&event));
 
-        let event_specific_timer = event_name
-            .as_ref()
-            .and_then(|event| config.event_timers().and_then(|timers| timers.get(event)));
-
-        if let Some(event_timer) = event_specific_timer {
-            base_timer = base_timer.chain(event_timer);
+        match event_timer {
+            Some(event_timer) => base_timer.chain(event_timer),
+            None => base_timer,
         }
-
-        base_timer
     }
 
     pub fn paths(&self, body: serde_json::Value) -> anyhow::Result<(String, Vec<(String, bool)>)> {
@@ -402,10 +402,10 @@ impl Trigger {
     }
 
     pub fn excludes(&self) -> &Vec<String> {
-        self.as_config().excludes()
+        &self.options().excludes
     }
 
     pub fn should_process_path(&self, path: &str) -> bool {
-        self.as_config().filter().allows(path)
+        self.options().filter.allows(path)
     }
 }
