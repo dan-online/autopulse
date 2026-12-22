@@ -28,7 +28,7 @@ struct TargetFolder<'a> {
 pub(super) struct TargetSchedule<'a> {
     settings: &'a Settings,
     now: NaiveDateTime,
-    newest_in_folder: HashMap<TargetFolder<'a>, NaiveDateTime>,
+    latest_admission: HashMap<TargetFolder<'a>, NaiveDateTime>,
 }
 
 impl<'a> TargetSchedule<'a> {
@@ -37,7 +37,7 @@ impl<'a> TargetSchedule<'a> {
         let mut schedule = Self {
             settings,
             now,
-            newest_in_folder: HashMap::new(),
+            latest_admission: HashMap::new(),
         };
 
         for (name, target) in &settings.targets {
@@ -48,9 +48,9 @@ impl<'a> TargetSchedule<'a> {
                 if let Some(folder) = debounced_folder(name, target, ev) {
                     let admitted_at = schedule.admitted_at(ev);
                     schedule
-                        .newest_in_folder
+                        .latest_admission
                         .entry(folder)
-                        .and_modify(|newest| *newest = admitted_at.max(*newest))
+                        .and_modify(|latest| *latest = admitted_at.max(*latest))
                         .or_insert(admitted_at);
                 }
             }
@@ -61,55 +61,71 @@ impl<'a> TargetSchedule<'a> {
 
     pub fn state(&self, name: &'a str, target: &Target, ev: &ScanEvent) -> TargetState {
         if !self.applies(name, target, ev) {
-            return TargetState::NotApplicable;
-        }
-
-        let start = debounced_folder(name, target, ev)
-            .and_then(|folder| self.newest_in_folder.get(&folder).copied())
-            .unwrap_or_else(|| self.admitted_at(ev));
-
-        if start + wait(target.timer()).max(wait(target.debounce())) <= self.now {
+            TargetState::NotApplicable
+        } else if self.ready_at(name, target, ev) <= self.now {
             TargetState::Ready
         } else {
             TargetState::Waiting
         }
     }
 
-    pub fn is_waiting(&self, ev: &ScanEvent) -> bool {
-        self.has_target_in(TargetState::Waiting, ev)
+    /// When the first of the event's waiting targets is due, or `None` if none are waiting.
+    pub fn waiting_until(&self, ev: &ScanEvent) -> Option<NaiveDateTime> {
+        self.settings
+            .targets
+            .iter()
+            .filter(|(name, target)| self.state(name, target, ev) == TargetState::Waiting)
+            .map(|(name, target)| self.ready_at(name, target, ev))
+            .min()
     }
 
-    /// Picks the events to process now, keeping each debounced folder whole.
+    /// Picks the events to process now, keeping the ready events of a debounced folder together.
     pub fn batch(&self, queued: Vec<ScanEvent>) -> Vec<ScanEvent> {
         let mut batch: Vec<ScanEvent> = queued
             .into_iter()
             .filter(|ev| self.is_dispatchable(ev))
             .collect();
-        let rest = batch.split_off(batch.len().min(BATCH_SIZE));
-
-        let folders: HashSet<TargetFolder> =
+        let mut rest = batch.split_off(batch.len().min(BATCH_SIZE));
+        let mut folders: HashSet<TargetFolder> =
             batch.iter().flat_map(|ev| self.ready_folders(ev)).collect();
-        batch.extend(rest.into_iter().filter(|ev| {
-            self.ready_folders(ev)
-                .iter()
-                .any(|folder| folders.contains(folder))
-        }));
 
-        batch
+        // An event added for one target's folder can bring in another target's folder, so
+        // repeat until every folder is whole.
+        loop {
+            let (joining, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|ev| {
+                self.ready_folders(ev)
+                    .iter()
+                    .any(|folder| folders.contains(folder))
+            });
+            if joining.is_empty() {
+                return batch;
+            }
+            folders.extend(joining.iter().flat_map(|ev| self.ready_folders(ev)));
+            batch.extend(joining);
+            rest = others;
+        }
     }
 
     fn is_dispatchable(&self, ev: &ScanEvent) -> bool {
         self.admitted_at(ev) <= self.now
             && ev.next_retry_at.is_none_or(|at| at <= self.now)
             // An event with no applicable targets still has to be completed.
-            && (self.has_target_in(TargetState::Ready, ev) || !self.is_waiting(ev))
+            && (self.has_ready_target(ev) || self.waiting_until(ev).is_none())
     }
 
-    fn has_target_in(&self, state: TargetState, ev: &ScanEvent) -> bool {
+    fn has_ready_target(&self, ev: &ScanEvent) -> bool {
         self.settings
             .targets
             .iter()
-            .any(|(name, target)| self.state(name, target, ev) == state)
+            .any(|(name, target)| self.state(name, target, ev) == TargetState::Ready)
+    }
+
+    fn ready_at(&self, name: &'a str, target: &Target, ev: &ScanEvent) -> NaiveDateTime {
+        let start = match debounced_folder(name, target, ev) {
+            Some(folder) => self.latest_admission[&folder],
+            None => self.admitted_at(ev),
+        };
+        start + wait(target.timer()).max(wait(target.debounce()))
     }
 
     fn ready_folders(&self, ev: &ScanEvent) -> Vec<TargetFolder<'a>> {
@@ -122,7 +138,7 @@ impl<'a> TargetSchedule<'a> {
     }
 
     fn applies(&self, name: &str, target: &Target, ev: &ScanEvent) -> bool {
-        !ev.targets_hit.split(',').any(|hit| hit == name)
+        !ev.get_targets_hit().iter().any(|hit| hit == name)
             && self
                 .settings
                 .triggers

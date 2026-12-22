@@ -60,7 +60,9 @@ async fn process(
     let requests = Arc::new(Mutex::new(Vec::new()));
     let received = Arc::clone(&requests);
     let server = tokio::spawn(async move {
-        for (_, status, body) in responses {
+        // Keep answering after the scripted responses, so unexpected requests are recorded.
+        let unexpected = std::iter::repeat(("", 500, json!({})));
+        for (_, status, body) in responses.into_iter().chain(unexpected) {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut buffer = Vec::new();
             loop {

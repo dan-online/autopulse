@@ -263,14 +263,14 @@ targets:
 
 #### Target timers and debounce
 
-Every target accepts `timer.wait`, in seconds, which starts once the trigger's wait has ended. Other targets are not held up by it.
+Every target accepts `timer.wait`, in seconds, which starts once the trigger's wait has ended, or once the file is found if `opts.check_path` is on and that is later. Other targets are not held up by it.
 
-Plex, Jellyfin, Emby and Silo targets also accept `debounce.wait`. The target then leaves a folder alone until no new file has arrived for that many seconds. This also counts from the end of the trigger's wait, so with the default 60 second trigger wait and `debounce.wait: 60`, the scan runs about two minutes after the last file. Plex gets one scan per matching library for the whole folder. Silo still gets one request per file, because it rejects a whole batch over one bad path. When both options are set, the longer wait applies.
+Plex, Jellyfin, Emby and Silo targets also accept `debounce.wait`. The target then leaves a folder alone until no new file has arrived for that many seconds. This counts from the same point, so with the default 60 second trigger wait and `debounce.wait: 60`, the scan runs about two minutes after the last file. Plex gets one scan per matching library for the whole folder. Silo still gets one request per file, because it rejects a whole batch over one bad path. When both options are set, the longer wait applies.
 
-- An event stays `pending` until all of its targets have run. If the same file changes in that time, the change joins the existing event, so targets that already ran do not run again.
+- An event stays `pending`, or `retry` after a failure, until all of its targets have run. If the same file changes in that time, the change joins the existing event, so targets that already ran do not run again.
 - There is no maximum debounce wait. Files that keep arriving in a folder keep it waiting.
-- Retries are counted per event, so a failing target can also delay the event's other targets.
-- A timer does not follow renames. If a script moves the file to another folder, that folder needs its own trigger.
+- Retries are counted per event. A target that has used up `opts.max_retries` is tried once more whenever a waiting target comes due.
+- A timer does not follow renames. If a script moves the file to another folder, autopulse needs a new event for the new path.
 
 
 #### Manual

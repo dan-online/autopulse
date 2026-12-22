@@ -318,34 +318,6 @@ pub enum Target {
 }
 
 impl Target {
-    fn rewrite(&self) -> &Option<Rewrite> {
-        match self {
-            Self::Plex(t) => &t.rewrite,
-            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.rewrite,
-            Self::Tdarr(t) => &t.rewrite,
-            Self::Sonarr(t) => &t.rewrite,
-            Self::Radarr(t) => &t.rewrite,
-            Self::Command(t) => &t.rewrite,
-            Self::FileFlows(t) => &t.rewrite,
-            Self::Autopulse(t) => &t.rewrite,
-            Self::Audiobookshelf(t) => &t.rewrite,
-        }
-    }
-
-    fn filter(&self) -> &PathFilter {
-        match self {
-            Self::Plex(t) => &t.filter,
-            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.filter,
-            Self::Tdarr(t) => &t.filter,
-            Self::Sonarr(t) => &t.filter,
-            Self::Radarr(t) => &t.filter,
-            Self::Command(t) => &t.filter,
-            Self::FileFlows(t) => &t.filter,
-            Self::Autopulse(t) => &t.filter,
-            Self::Audiobookshelf(t) => &t.filter,
-        }
-    }
-
     pub fn timer(&self) -> Option<&Timer> {
         match self {
             Self::Plex(t) => t.timer.as_ref(),
@@ -380,6 +352,34 @@ impl Target {
     pub fn should_process_event(&self, ev: &ScanEvent) -> bool {
         let path = ev.get_path(self.rewrite());
         self.filter().allows(&path)
+    }
+
+    fn rewrite(&self) -> &Option<Rewrite> {
+        match self {
+            Self::Plex(t) => &t.rewrite,
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.rewrite,
+            Self::Tdarr(t) => &t.rewrite,
+            Self::Sonarr(t) => &t.rewrite,
+            Self::Radarr(t) => &t.rewrite,
+            Self::Command(t) => &t.rewrite,
+            Self::FileFlows(t) => &t.rewrite,
+            Self::Autopulse(t) => &t.rewrite,
+            Self::Audiobookshelf(t) => &t.rewrite,
+        }
+    }
+
+    fn filter(&self) -> &PathFilter {
+        match self {
+            Self::Plex(t) => &t.filter,
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.filter,
+            Self::Tdarr(t) => &t.filter,
+            Self::Sonarr(t) => &t.filter,
+            Self::Radarr(t) => &t.filter,
+            Self::Command(t) => &t.filter,
+            Self::FileFlows(t) => &t.filter,
+            Self::Autopulse(t) => &t.filter,
+            Self::Audiobookshelf(t) => &t.filter,
+        }
     }
 }
 

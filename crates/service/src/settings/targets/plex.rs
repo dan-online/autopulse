@@ -100,6 +100,12 @@ struct Library {
     location: Vec<Location>,
 }
 
+#[derive(Hash, PartialEq, Eq)]
+struct LibraryFolder {
+    library_key: String,
+    directory: String,
+}
+
 struct LibraryCleanup {
     library: Library,
     event_ids: HashSet<String>,
@@ -511,12 +517,13 @@ impl TargetProcess for Plex {
 
         let mut succeeded: HashMap<String, bool> = HashMap::new();
         let mut cleanups: HashMap<String, LibraryCleanup> = HashMap::new();
-        let mut scans: HashMap<(String, String), bool> = HashMap::new();
+        let mut scan_succeeded: HashMap<LibraryFolder, bool> = HashMap::new();
 
         for ev in evs {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
 
             let ev_path = ev.get_path(&self.rewrite);
+            let directory = scan_directory(&ev_path);
             let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
             if matched_libraries.is_empty() {
@@ -532,16 +539,19 @@ impl TargetProcess for Plex {
             for library in matched_libraries {
                 trace!("found library '{}' for {ev_path}", library.title);
 
-                let directory = scan_directory(&ev_path);
-                let scan_key = (library.key.clone(), directory.to_string());
-                let scanned = match scans.get(&scan_key) {
+                let folder = LibraryFolder {
+                    library_key: library.key.clone(),
+                    directory: directory.to_string(),
+                };
+                let scanned = match scan_succeeded.get(&folder) {
                     Some(scanned) => *scanned,
                     None => {
                         let result = self.scan(directory, &library).await;
-                        if let Err(e) = &result {
-                            error!("failed to scan '{directory}': {e}");
+                        match &result {
+                            Ok(()) => debug!("scanned '{directory}'"),
+                            Err(e) => error!("failed to scan '{directory}': {e}"),
                         }
-                        scans.insert(scan_key, result.is_ok());
+                        scan_succeeded.insert(folder, result.is_ok());
                         result.is_ok()
                     }
                 };
@@ -563,8 +573,6 @@ impl TargetProcess for Plex {
                     *succeeded_entry = false;
                     continue;
                 }
-
-                debug!("scanned '{ev_path}'");
 
                 if self.analyze || self.refresh {
                     match self.search_items(&library, &ev_path).await {

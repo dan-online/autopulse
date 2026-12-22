@@ -100,6 +100,7 @@ fn debounce_groups_by_the_path_the_target_sees() {
     let queued = [event("/one/a/1.mkv", 0), event("/two/a/2.mkv", 50)];
 
     assert!(batch_ids(&settings, &queued, 60).is_empty());
+    assert_eq!(batch_ids(&settings, &queued, 110).len(), 2);
 }
 
 #[test]
@@ -140,7 +141,33 @@ fn debounced_folder_is_not_split_across_batches() {
 }
 
 #[test]
-fn event_without_applicable_targets_is_still_completed() {
+fn folder_brought_in_by_another_target_is_kept_whole() {
+    let mut settings = settings(json!({"debounce": {"wait": 60}}));
+    settings.targets.insert(
+        "merged".to_string(),
+        serde_json::from_value(json!({
+            "type": "plex", "url": "http://merged", "token": "t",
+            "debounce": {"wait": 60},
+            "rewrite": {"from": "^/tv/(a|b)/", "to": "/tv/all/"}
+        }))
+        .unwrap(),
+    );
+    let mut queued: Vec<ScanEvent> = (0..100)
+        .map(|n| {
+            let mut ev = event(&format!("/tv/a/{n}.mkv"), 0);
+            ev.targets_hit = "merged".to_string();
+            ev
+        })
+        .collect();
+    // Joins through plex's /tv/a, and shares merged's /tv/all with the last event.
+    queued.push(event("/tv/a/last.mkv", 0));
+    queued.push(event("/tv/b/1.mkv", 0));
+
+    assert_eq!(batch_ids(&settings, &queued, 60).len(), 102);
+}
+
+#[test]
+fn event_without_applicable_targets_is_dispatched() {
     let settings = settings(json!({
         "timer": {"wait": 60},
         "filter": {"include": ["^/movies/"]}
