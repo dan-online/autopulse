@@ -39,6 +39,8 @@
   #   type: plex
   #   url: http://plex:32400
   #   token: your-plex-token
+  #   debounce:
+  #     wait: 60 # scan a folder once, after 60 seconds without new files
 
   # jellyfin:
   #   type: jellyfin

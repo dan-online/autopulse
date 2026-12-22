@@ -2,6 +2,7 @@ use super::{Request, RequestBuilderPerform};
 use crate::settings::path_filter::PathFilter;
 use crate::settings::rewrite::Rewrite;
 use crate::settings::targets::TargetProcess;
+use crate::settings::timer::Timer;
 use anyhow::Context;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
@@ -46,6 +47,13 @@ pub struct Emby {
     pub replace_all_images: bool,
     /// Rewrite path for the file
     pub rewrite: Option<Rewrite>,
+    /// Seconds this target waits after the trigger's own wait (default: 0)
+    pub timer: Option<Timer>,
+    /// Seconds a folder must go without new files before this target processes it (default: 0)
+    ///
+    /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
+    /// files that keep arriving keep the folder waiting.
+    pub debounce: Option<Timer>,
     /// Path filter matched against the target-rewritten path.
     #[serde(default)]
     pub filter: PathFilter,
@@ -514,6 +522,8 @@ mod tests {
             replace_all_metadata: true,
             replace_all_images: false,
             rewrite: None,
+            timer: None,
+            debounce: None,
             filter: PathFilter::default(),
             request: Request::default(),
             path_match: PathMatch::default(),

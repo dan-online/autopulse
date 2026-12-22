@@ -48,6 +48,8 @@ pub struct Opts {
     pub default_timer_wait: u64,
 
     /// Cleanup not_found events older than x days (default: 10)
+    ///
+    /// Events still waiting for a target are kept when `check_path` is off.
     pub cleanup_days: u64,
 
     /// Log file path

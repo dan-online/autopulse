@@ -2,6 +2,7 @@
 pub mod manager;
 #[doc(hidden)]
 pub mod runner;
+mod schedule;
 
 /// Settings for the service
 pub mod settings;
@@ -10,6 +11,9 @@ pub mod settings;
 mod tests {
     mod database;
     mod manager_add_event;
+    #[cfg(feature = "sqlite")]
+    mod runner;
+    mod schedule;
     mod targets;
     mod triggers;
     #[cfg(feature = "sqlite")]
