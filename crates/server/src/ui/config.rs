@@ -1,6 +1,6 @@
 use actix_web::{error::ErrorInternalServerError, get, web::Data, Result};
 use autopulse_service::manager::PulseManager;
-use maud::{html, Markup};
+use maud::{html, Html};
 use serde_json::Value;
 
 use crate::ui::{
@@ -17,7 +17,7 @@ pub async fn config_page(
     manager: Data<PulseManager>,
     _user: SessionUser,
     csrf: CsrfToken,
-) -> Result<Markup> {
+) -> Result<Html> {
     // Settings is Serialize; go via serde_json::Value so we can walk and
     // redact generically rather than hand-listing every secret field.
     let mut value = serde_json::to_value(&*manager.settings).map_err(ErrorInternalServerError)?;
@@ -135,7 +135,7 @@ fn doc_for(path: &[&str]) -> Option<String> {
     Some(url)
 }
 
-fn doc_link(path: &[&str]) -> Markup {
+fn doc_link(path: &[&str]) -> Html {
     match doc_for(path) {
         Some(url) => html! {
             a.cfg-doc href=(url) target="_blank" rel="noopener noreferrer" title="View documentation" {
@@ -146,7 +146,7 @@ fn doc_link(path: &[&str]) -> Markup {
     }
 }
 
-fn render_value(v: &Value, depth: usize, path: &[&str]) -> Markup {
+fn render_value(v: &Value, depth: usize, path: &[&str]) -> Html {
     match v {
         Value::Null => html! { span.cfg-null { "null" } },
         Value::Bool(b) => html! { span.cfg-bool { (b) } },

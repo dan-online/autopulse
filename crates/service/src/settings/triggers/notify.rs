@@ -4,12 +4,12 @@ use crate::settings::timer::Timer;
 use crate::settings::triggers::TriggerConfig;
 use autopulse_utils::regex::Regex;
 use notify_debouncer_full::{
-    new_debouncer, new_debouncer_opt,
+    new_debouncer_opt,
     notify::{
         event::{AccessKind, AccessMode, ModifyKind, RenameMode},
         Config, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode,
     },
-    DebounceEventResult, Debouncer, NoCache, RecommendedCache,
+    Config as DebouncerConfig, DebounceEventResult, Debouncer, NoCache, RecommendedCache,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
@@ -143,17 +143,25 @@ impl Notify {
 
         let timeout = Duration::from_secs(self.debounce.unwrap_or(2));
 
+        // notify's default config keeps access events, which the debouncer's own default drops.
+        // `watcher` relies on them to see a file closed after writing.
+        let config = DebouncerConfig::default().with_timeout(timeout);
+
         if self.backend == NotifyBackendType::Recommended {
-            let debouncer = new_debouncer(timeout, None, event_handler)?;
+            let debouncer = new_debouncer_opt::<_, RecommendedWatcher, RecommendedCache>(
+                config.with_notify_config(Config::default()),
+                event_handler,
+                RecommendedCache::new(),
+            )?;
 
             Ok((NotifyBackend::Recommended(debouncer), rx))
         } else {
             let debouncer = new_debouncer_opt::<_, PollWatcher, NoCache>(
-                timeout,
-                None,
+                config.with_notify_config(
+                    Config::default().with_poll_interval(Duration::from_secs(10)),
+                ),
                 event_handler,
                 NoCache,
-                Config::default().with_poll_interval(Duration::from_secs(10)),
             )?;
 
             Ok((NotifyBackend::Polling(debouncer), rx))

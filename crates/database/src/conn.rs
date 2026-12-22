@@ -3,8 +3,8 @@ use anyhow::Context;
 use autopulse_utils::sify;
 use diesel::connection::SimpleConnection;
 use diesel::r2d2::{ConnectionManager, Pool, PooledConnection};
+use diesel::RunQueryDsl;
 use diesel::SelectableHelper;
-use diesel::{Connection, RunQueryDsl};
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 use serde::Deserialize;
 use std::fs::OpenOptions;
@@ -499,6 +499,8 @@ mod tests {
     #[test]
     #[cfg(feature = "sqlite")]
     fn found_update_preserves_dedupe_timer() {
+        use diesel::Connection;
+
         let mut conn = AnyConnection::establish(":memory:").unwrap();
         conn.migrate().unwrap();
         let event = NewScanEvent::default();
@@ -521,6 +523,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     fn terminal_update_clears_retry_timestamp() {
         use crate::schema::scan_events::dsl::*;
+        use diesel::Connection;
         use diesel::{ExpressionMethods, QueryDsl};
 
         let mut conn = AnyConnection::establish(":memory:").unwrap();

@@ -24,6 +24,31 @@ mod tests {
         }
     }
 
+    // Only inotify reports a close after writing.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_watcher_reports_rewrite_of_existing_file() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("existing.txt");
+        std::fs::write(&file, b"before")?;
+
+        let notifier = test_notifier(dir.path(), 1);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let watcher_task = tokio::spawn(async move { notifier.watcher(tx).await });
+        // Same start-up allowance as the other watcher tests in this file.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        std::fs::write(&file, b"after")?;
+
+        let (_, kind) = timeout(Duration::from_secs(5), rx.recv())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("watcher stopped"))?;
+        assert_eq!(kind, EventKind::Access(AccessKind::Close(AccessMode::Write)));
+
+        watcher_task.abort();
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_debouncer_emits_create_event() -> anyhow::Result<()> {
         let path = env::temp_dir().join(generate_uuid());
