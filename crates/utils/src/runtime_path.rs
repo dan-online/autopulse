@@ -103,17 +103,18 @@ impl<'a> RuntimePath<'a> {
 
     /// Slices `source` instead of using `Utf8TypedPath::parent()` directly,
     /// to keep the `'a` borrow and the original (non-re-serialized) rendering.
+    pub fn parent(&self) -> Option<RuntimePath<'a>> {
+        self.inner
+            .parent()
+            .map(|parent| RuntimePath::new(&self.source[..parent.as_str().len()]))
+    }
+
     pub fn parent_or_self(&self) -> RuntimePath<'a> {
-        let source = if self.is_file() {
-            let length = self
-                .inner
-                .parent()
-                .map_or(self.source.len(), |parent| parent.as_str().len());
-            &self.source[..length]
+        if self.is_file() {
+            self.parent().unwrap_or(*self)
         } else {
-            self.source
-        };
-        RuntimePath::new(source)
+            *self
+        }
     }
 
     fn starts_with_mode(&self, base: RuntimePath<'_>, sensitivity: CaseSensitivity) -> bool {

@@ -100,6 +100,15 @@ struct Library {
     location: Vec<Location>,
 }
 
+impl Library {
+    fn holds(&self, path: RuntimePath<'_>) -> bool {
+        self.location.iter().any(|location| {
+            let location = RuntimePath::new(&location.path);
+            path.starts_with(location) && !path.equals(location)
+        })
+    }
+}
+
 #[derive(Hash, PartialEq, Eq)]
 struct LibraryFolder {
     library_key: String,
@@ -203,6 +212,19 @@ fn scan_directory(path: &str) -> &str {
 }
 
 impl Plex {
+    /// Plex ignores a scan of a show's deleted last season, so `empty_trash` scans the show.
+    fn library_scan_directory<'a>(&self, path: &'a str, library: &Library) -> &'a str {
+        let directory = scan_directory(path);
+        if !self.empty_trash || library.kind != "show" {
+            return directory;
+        }
+
+        RuntimePath::new(directory)
+            .parent()
+            .filter(|parent| library.holds(*parent))
+            .map_or(directory, |parent| parent.as_str())
+    }
+
     fn get_client(&self) -> anyhow::Result<reqwest::Client> {
         let mut headers = header::HeaderMap::new();
 
@@ -523,7 +545,6 @@ impl TargetProcess for Plex {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
 
             let ev_path = ev.get_path(&self.rewrite);
-            let directory = scan_directory(&ev_path);
             let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
             if matched_libraries.is_empty() {
@@ -539,6 +560,7 @@ impl TargetProcess for Plex {
             for library in matched_libraries {
                 trace!("found library '{}' for {ev_path}", library.title);
 
+                let directory = self.library_scan_directory(&ev_path, &library);
                 let folder = LibraryFolder {
                     library_key: library.key.clone(),
                     directory: directory.to_string(),

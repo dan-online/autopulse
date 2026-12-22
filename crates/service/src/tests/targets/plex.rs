@@ -351,6 +351,43 @@ async fn scan_failure_only_blocks_cleanup_for_its_own_library() {
 }
 
 #[tokio::test]
+async fn empty_trash_scans_the_show_instead_of_the_season() {
+    let mut ev = event("one");
+    ev.file_path = "/downloads/Show/Season 1/one.mkv".into();
+
+    assert_eq!(
+        process(
+            trash_on(),
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (SCAN, 200, json!({})),
+                (TRASH_LIST, 200, trash(1)),
+                (TRASH, 200, json!({})),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
+    assert_eq!(
+        process(
+            json!({}),
+            &[&ev],
+            vec![
+                (LIBRARIES, 200, libraries()),
+                (
+                    "GET /plex/library/sections/1/refresh?path=%2Fmedia%2FShow%2FSeason+1",
+                    200,
+                    json!({})
+                ),
+            ]
+        )
+        .await,
+        vec!["one"]
+    );
+}
+
+#[tokio::test]
 async fn unmatched_path_does_not_empty_trash() {
     let mut ev = event("one");
     ev.file_path = "/unmatched/one.mkv".into();
