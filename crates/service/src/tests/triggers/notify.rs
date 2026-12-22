@@ -43,7 +43,10 @@ mod tests {
         let (_, kind) = timeout(Duration::from_secs(5), rx.recv())
             .await?
             .ok_or_else(|| anyhow::anyhow!("watcher stopped"))?;
-        assert_eq!(kind, EventKind::Access(AccessKind::Close(AccessMode::Write)));
+        assert_eq!(
+            kind,
+            EventKind::Access(AccessKind::Close(AccessMode::Write))
+        );
 
         watcher_task.abort();
         Ok(())
