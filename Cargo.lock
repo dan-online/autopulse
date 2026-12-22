@@ -345,7 +345,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "autopulse"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "autopulse-database",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "autopulse-database"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "autopulse-utils",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "autopulse-server"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "actix-session",
  "actix-sse",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "autopulse-service"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "autopulse-database",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "autopulse-utils"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "base16ct",
