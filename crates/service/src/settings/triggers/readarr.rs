@@ -66,27 +66,24 @@ pub struct Author {
 
 // Based on https://github.com/Readarr/Readarr/blob/develop/src/NzbDrone.Core/Notifications/Webhook/WebhookBase.cs
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum ReadarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
-    Download { book_files: Vec<BookFile> },
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
+    Download {
+        book_files: Vec<BookFile>,
+    },
     Rename {
         renamed_book_files: Vec<RenamedBookFile>,
     },
-    #[serde(rename = "AuthorDelete")]
-    #[serde(rename_all = "camelCase")]
-    AuthorDelete { author: Author },
-    #[serde(rename = "BookDelete")]
-    #[serde(rename_all = "camelCase")]
-    BookDelete { author: Author },
-    #[serde(rename = "BookFileDelete")]
-    #[serde(rename_all = "camelCase")]
-    BookFileDelete { book_file: BookFile },
-    #[serde(rename = "Test")]
+    AuthorDelete {
+        author: Author,
+    },
+    BookDelete {
+        author: Author,
+    },
+    BookFileDelete {
+        book_file: BookFile,
+    },
     Test,
     #[serde(other)]
     Other,

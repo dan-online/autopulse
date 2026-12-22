@@ -60,11 +60,9 @@ pub struct Series {
 }
 
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum SportarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
     Download {
         episode_file: Option<EpisodeFile>,
         #[serde(default)]
@@ -74,21 +72,18 @@ pub enum SportarrRequest {
         series: Series,
     },
     /// Rename webhooks identify the batch by `series.path`; rescan that directory.
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
-    Rename { series: Series },
-    #[serde(rename = "SeriesDelete")]
-    #[serde(rename_all = "camelCase")]
-    SeriesDelete { series: Series },
+    Rename {
+        series: Series,
+    },
+    SeriesDelete {
+        series: Series,
+    },
     /// Sportarr uses plural `deletedFiles`, unlike Sonarr's `episodeFile`.
-    #[serde(rename = "EpisodeFileDelete")]
-    #[serde(rename_all = "camelCase")]
     EpisodeFileDelete {
         #[serde(default)]
         deleted_files: Vec<EpisodeFile>,
         series: Series,
     },
-    #[serde(rename = "Test")]
     Test,
     #[serde(other)]
     Other,

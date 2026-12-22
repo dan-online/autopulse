@@ -69,28 +69,25 @@ pub struct Artist {
 
 // Based on https://github.com/Lidarr/Lidarr/blob/develop/src/NzbDrone.Core/Notifications/Webhook/WebhookBase.cs
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum LidarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
-    Download { track_files: Vec<TrackFile> },
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
+    Download {
+        track_files: Vec<TrackFile>,
+    },
     Rename {
         renamed_track_files: Vec<RenamedTrackFile>,
     },
     /// Sent for every tag write, including Manual Imports that don't send `Download`
-    #[serde(rename = "Retag")]
-    #[serde(rename_all = "camelCase")]
-    Retag { track_file: TrackFile },
-    #[serde(rename = "ArtistDelete")]
-    #[serde(rename_all = "camelCase")]
-    ArtistDelete { artist: Artist },
-    #[serde(rename = "AlbumDelete")]
-    #[serde(rename_all = "camelCase")]
-    AlbumDelete { artist: Artist },
-    #[serde(rename = "Test")]
+    Retag {
+        track_file: TrackFile,
+    },
+    ArtistDelete {
+        artist: Artist,
+    },
+    AlbumDelete {
+        artist: Artist,
+    },
     Test,
     #[serde(other)]
     Other,

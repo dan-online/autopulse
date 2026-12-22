@@ -12,8 +12,6 @@ tempfile = "3"
 # Core
 anyhow = { workspace = true }
 url = { workspace = true }
-chrono = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 serde = { workspace = true }
 typed-path = { workspace = true }
 

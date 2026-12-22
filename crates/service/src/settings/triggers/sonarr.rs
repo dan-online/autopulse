@@ -65,11 +65,9 @@ pub struct RenamedEpisodeFile {
     pub relative_path: String,
 }
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum SonarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
     Download {
         /// Single file import (WebhookImportPayload)
         episode_file: Option<EpisodeFile>,
@@ -80,22 +78,17 @@ pub enum SonarrRequest {
         deleted_files: Vec<EpisodeFile>,
         series: Series,
     },
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
     Rename {
         series: Series,
         renamed_episode_files: Vec<RenamedEpisodeFile>,
     },
-    #[serde(rename = "SeriesDelete")]
-    #[serde(rename_all = "camelCase")]
-    SeriesDelete { series: Series },
-    #[serde(rename = "EpisodeFileDelete")]
-    #[serde(rename_all = "camelCase")]
+    SeriesDelete {
+        series: Series,
+    },
     EpisodeFileDelete {
         episode_file: EpisodeFile,
         series: Series,
     },
-    #[serde(rename = "Test")]
     Test,
     #[serde(other)]
     Other,

@@ -13,8 +13,6 @@ use tracing::{debug, error};
 pub struct Audiobookshelf {
     /// URL to the audiobookshelf instance
     pub url: String,
-    // /// Authentication credentials
-    // pub auth: Auth,
     /// API token for Audiobookshelf Server (see https://www.audiobookshelf.org/guides/api-keys)
     pub token: String,
     /// Rewrite path for the file
@@ -67,22 +65,6 @@ impl Audiobookshelf {
             .build()
             .map_err(Into::into)
     }
-
-    // async fn login(&self) -> anyhow::Result<String> {
-    //     let client = self.get_client(None).await?;
-    //     let url = get_url(&self.url)?.join("login")?;
-
-    //     let res = client
-    //         .post(url)
-    //         .header("Content-Type", "application/json")
-    //         .json(&self.auth)
-    //         .perform()
-    //         .await?;
-
-    //     let body: AudiobookshelfLoginResponse = res.json().await?;
-
-    //     Ok(body.user.token)
-    // }
 
     async fn scan(&self, ev: &ScanEvent, library_id: &str) -> anyhow::Result<()> {
         let client = self.get_client().await?;

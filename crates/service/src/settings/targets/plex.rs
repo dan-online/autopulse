@@ -60,17 +60,8 @@ pub struct Media {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Part {
-    // pub id: i64,
     pub key: String,
-    // pub duration: Option<i64>,
     pub file: String,
-    // pub size: i64,
-    // pub audio_profile: Option<String>,
-    // pub container: Option<String>,
-    // pub video_profile: Option<String>,
-    // pub has_thumbnail: Option<String>,
-    // pub has64bit_offsets: Option<bool>,
-    // pub optimized_for_streaming: Option<bool>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -292,7 +283,6 @@ impl Plex {
 
     async fn search_items(&self, _library: &Library, path: &str) -> anyhow::Result<Vec<Metadata>> {
         let client = self.get_client()?;
-        // let mut url = get_url(&self.url)?.join(&format!("library/sections/{}/all", library.key))?;
 
         let mut results = vec![];
 
@@ -315,7 +305,6 @@ impl Plex {
             trace!("searching for item with term: {}", search_term);
 
             url.query_pairs_mut()
-                // .append_pair("title", search_term.as_str());
                 .append_pair("query", search_term.as_str());
 
             let res = client.get(url).perform().await?;
@@ -384,43 +373,6 @@ impl Plex {
         results.dedup_by_key(|item| item.key.clone());
 
         Ok(results)
-    }
-
-    async fn _get_items(&self, library: &Library, path: &str) -> anyhow::Result<Vec<Metadata>> {
-        let client = self.get_client()?;
-        let url = get_url(&self.url)?.join(&format!("library/sections/{}/all", library.key))?;
-
-        let res = client.get(url).perform().await?;
-
-        let lib: LibraryResponse = res.json().await?;
-
-        let mut parts = vec![];
-
-        // TODO: Reduce the amount of data needed to be searched
-        for item in lib.media_container.metadata.unwrap_or_default() {
-            match item.t.as_str() {
-                "show" => {
-                    let episodes = self.get_episodes(&item.key).await?;
-
-                    for episode in episodes.media_container.metadata.unwrap_or_default() {
-                        if let Some(media) = &episode.media {
-                            if has_matching_media(media, path) {
-                                parts.push(episode.clone());
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    if let Some(media) = &item.media {
-                        if has_matching_media(media, path) {
-                            parts.push(item.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(parts)
     }
 
     async fn refresh_item(&self, key: &str) -> anyhow::Result<()> {

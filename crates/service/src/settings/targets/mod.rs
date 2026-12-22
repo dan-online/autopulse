@@ -285,22 +285,6 @@ impl Request {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TargetType {
-    Plex,
-    Jellyfin,
-    Emby,
-    Tdarr,
-    Sonarr,
-    Radarr,
-    Command,
-    FileFlows,
-    Autopulse,
-    Audiobookshelf,
-    Silo,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Target {

@@ -334,21 +334,6 @@ pub trait TriggerConfig {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TriggerType {
-    Manual,
-    Autoscan,
-    Radarr,
-    Bazarr,
-    Sonarr,
-    Sportarr,
-    Tdarr,
-    Lidarr,
-    Readarr,
-    Notify,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Trigger {

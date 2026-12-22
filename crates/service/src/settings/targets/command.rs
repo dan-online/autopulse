@@ -4,6 +4,7 @@ use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tracing::{debug, error};
 
 /// Command target
@@ -11,18 +12,13 @@ use tracing::{debug, error};
 /// Note: Either `path` or `raw` must be set but not both
 #[derive(Serialize, Clone, Deserialize)]
 pub struct Command {
-    /// Path to the command to run
-    ///
-    /// Example: `/path/to/script.sh`
-    pub path: Option<String>,
+    /// What to run, set through either `path` or `raw`
+    #[serde(flatten)]
+    pub program: Program,
     /// Timeout for the command in seconds (default: 10)
     ///
     /// Example: `5`
     pub timeout: Option<u64>,
-    /// Raw command to run
-    ///
-    /// Example: `echo $FILE_PATH >> list.log`
-    pub raw: Option<String>,
     /// Rewrite path for the file
     pub rewrite: Option<Rewrite>,
     /// Seconds this target waits after the trigger's own wait (default: 0)
@@ -32,60 +28,68 @@ pub struct Command {
     pub filter: PathFilter,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(try_from = "ProgramConfig", rename_all = "lowercase")]
+pub enum Program {
+    /// Path to the command to run, which gets the file path as its argument
+    ///
+    /// Example: `/path/to/script.sh`
+    Path(String),
+    /// Raw command to run
+    ///
+    /// Example: `echo $FILE_PATH >> list.log`
+    Raw(String),
+}
+
+/// Both keys as configured, because a flattened enum would silently ignore the second one.
+#[derive(Deserialize)]
+struct ProgramConfig {
+    path: Option<String>,
+    raw: Option<String>,
+}
+
+impl TryFrom<ProgramConfig> for Program {
+    type Error = anyhow::Error;
+
+    fn try_from(config: ProgramConfig) -> Result<Self, Self::Error> {
+        match (config.path, config.raw) {
+            (Some(path), None) => Ok(Self::Path(path)),
+            (None, Some(raw)) => Ok(Self::Raw(raw)),
+            (Some(_), Some(_)) => Err(anyhow::anyhow!("command cannot have both path and raw")),
+            (None, None) => Err(anyhow::anyhow!("command requires either path or raw")),
+        }
+    }
+}
+
 impl Command {
     pub async fn run(&self, ev: &ScanEvent) -> anyhow::Result<()> {
-        if self.path.is_some() && self.raw.is_some() {
-            return Err(anyhow::anyhow!("command cannot have both path and raw"));
-        }
-
-        if self.path.is_none() && self.raw.is_none() {
-            return Err(anyhow::anyhow!("command requires either path or raw"));
-        }
-
         let ev_path = ev.get_path(&self.rewrite);
 
-        if let Some(path) = self.path.clone() {
-            let output = tokio::process::Command::new(path.clone())
-                .arg(&ev_path)
-                .output();
-
-            let timeout = self.timeout.unwrap_or(10);
-
-            let output = tokio::time::timeout(std::time::Duration::from_secs(timeout), output)
-                .await
-                .map_err(|_| anyhow::anyhow!("command timed out"))??;
-
-            debug!("command output: {:?}", output);
-
-            if !output.status.success() {
-                return Err(anyhow::anyhow!(
-                    "command failed with status: {}",
-                    output.status
-                ));
+        let mut command = match &self.program {
+            Program::Path(path) => {
+                let mut command = tokio::process::Command::new(path);
+                command.arg(&ev_path);
+                command
             }
-        }
-
-        if let Some(raw) = self.raw.clone() {
-            let output = tokio::process::Command::new("sh")
-                .env("FILE_PATH", &ev_path)
-                .arg("-c")
-                .arg(&raw)
-                .output();
-
-            let timeout = self.timeout.unwrap_or(10);
-
-            let output = tokio::time::timeout(std::time::Duration::from_secs(timeout), output)
-                .await
-                .map_err(|_| anyhow::anyhow!("command timed out"))??;
-
-            if !output.status.success() {
-                return Err(anyhow::anyhow!(
-                    "command failed with status: {}",
-                    output.status
-                ));
+            Program::Raw(raw) => {
+                let mut command = tokio::process::Command::new("sh");
+                command.env("FILE_PATH", &ev_path).arg("-c").arg(raw);
+                command
             }
+        };
 
-            debug!("command output: {:?}", output);
+        let timeout = Duration::from_secs(self.timeout.unwrap_or(10));
+        let output = tokio::time::timeout(timeout, command.output())
+            .await
+            .map_err(|_| anyhow::anyhow!("command timed out"))??;
+
+        debug!("command output: {:?}", output);
+
+        if !output.status.success() {
+            return Err(anyhow::anyhow!(
+                "command failed with status: {}",
+                output.status
+            ));
         }
 
         Ok(())
@@ -111,50 +115,26 @@ impl TargetProcess for Command {
 #[cfg(test)]
 mod tests {
     use super::Command;
-    use autopulse_database::models::ScanEvent;
+    use serde_json::json;
 
-    fn scan_event() -> ScanEvent {
-        let now = chrono::Utc::now().naive_utc();
-
-        ScanEvent {
-            id: "event-id".to_string(),
-            event_source: "manual".to_string(),
-            event_timestamp: now,
-            file_path: "/media/movie.mkv".to_string(),
-            file_hash: None,
-            process_status: "pending".to_string(),
-            found_status: "found".to_string(),
-            failed_times: 0,
-            next_retry_at: None,
-            targets_hit: String::new(),
-            found_at: None,
-            processed_at: None,
-            created_at: now,
-            updated_at: now,
-            can_process: now,
+    #[test]
+    fn config_takes_exactly_one_of_path_and_raw() {
+        for config in [json!({ "path": "/run.sh" }), json!({ "raw": "echo hi" })] {
+            let command: Command = serde_json::from_value(config.clone()).unwrap();
+            let saved = serde_json::to_value(command).unwrap();
+            let (key, value) = config.as_object().unwrap().iter().next().unwrap();
+            assert_eq!(&saved[key], value);
         }
-    }
 
-    #[tokio::test]
-    async fn run_rejects_command_without_path_or_raw() {
-        let command = Command {
-            path: None,
-            timeout: None,
-            raw: None,
-            rewrite: None,
-            timer: None,
-            filter: Default::default(),
-        };
-
-        let err = command
-            .run(&scan_event())
-            .await
-            .expect_err("empty command target should fail");
-
-        assert!(
-            err.to_string()
-                .contains("command requires either path or raw"),
-            "unexpected error: {err}"
-        );
+        for (config, expected) in [
+            (json!({}), "command requires either path or raw"),
+            (
+                json!({ "path": "/run.sh", "raw": "echo hi" }),
+                "command cannot have both path and raw",
+            ),
+        ] {
+            let error = serde_json::from_value::<Command>(config).err().unwrap();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
 }

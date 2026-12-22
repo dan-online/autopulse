@@ -45,13 +45,6 @@ struct FileFlowsLibrary {
     flow: Option<FileFlowsFlow>,
 }
 
-// #[derive(Serialize)]
-// #[doc(hidden)]
-// #[serde(rename_all = "PascalCase")]
-// struct FileFlowsRescanLibraryRequest {
-//     uids: Vec<String>,
-// }
-
 #[derive(Serialize, Debug)]
 #[doc(hidden)]
 #[serde(rename_all = "PascalCase")]
@@ -176,43 +169,6 @@ impl FileFlows {
 
         client.post(url).json(&req).perform().await.map(|_| ())
     }
-
-    // async fn rescan_library(&self, libraries: &FileFlowsLibrary) -> anyhow::Result<()> {
-    //     let client = self.get_client()?;
-
-    //     let url = get_url(&self.url)?.join("/api/library/rescan")?;
-
-    //     let req = FileFlowsRescanLibraryRequest {
-    //         uids: vec![libraries.uid.clone()],
-    //     };
-
-    //     let res = client.put(url.to_string()).json(&req).send().await?;
-
-    //     if res.status().is_success() {
-    //         Ok(())
-    //     } else {
-    //         let body = res.text().await?;
-    //         Err(anyhow::anyhow!("failed to send rescan: {}", body))
-    //     }
-    // }
-
-    // No longer in fileflows..
-    // async fn scan(&self, ev: &ScanEvent, library: &FileFlowsLibrary) -> anyhow::Result<()> {
-    //     let client = self.get_client()?;
-
-    //     let mut url = get_url(&self.url)?.join("/api/library-file/process-file")?;
-
-    //     url.query_pairs_mut().append_pair("filename", &ev.file_path);
-
-    //     let res = client.post(url.to_string()).send().await?;
-
-    //     if res.status().is_success() {
-    //         Ok(())
-    //     } else {
-    //         let body = res.text().await?;
-    //         Err(anyhow::anyhow!("failed to send scan: {}", body))
-    //     }
-    // }
 }
 
 impl TargetProcess for FileFlows {

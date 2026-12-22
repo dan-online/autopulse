@@ -58,27 +58,25 @@ pub struct Movie {
 }
 
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum RadarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
     Download {
         movie_file: MovieFile,
         movie: Movie,
         #[serde(default)]
         deleted_files: Vec<MovieFile>,
     },
-    #[serde(rename = "MovieDelete")]
-    #[serde(rename_all = "camelCase")]
-    MovieDelete { movie: Movie },
-    #[serde(rename = "MovieFileDelete")]
-    #[serde(rename_all = "camelCase")]
-    MovieFileDelete { movie_file: MovieFile, movie: Movie },
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
-    Rename { movie: Movie },
-    #[serde(rename = "Test")]
+    MovieDelete {
+        movie: Movie,
+    },
+    MovieFileDelete {
+        movie_file: MovieFile,
+        movie: Movie,
+    },
+    Rename {
+        movie: Movie,
+    },
     Test,
     #[serde(other)]
     Other,

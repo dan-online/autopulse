@@ -190,51 +190,6 @@ impl Emby {
         }
     }
 
-    async fn _get_item(&self, library: &Library, path: &str) -> anyhow::Result<Option<Item>> {
-        let client = self.get_client()?;
-        let mut url = get_url(&self.url)?.join("Items")?;
-
-        url.query_pairs_mut().append_pair("Recursive", "true");
-        url.query_pairs_mut().append_pair("Fields", "Path");
-        url.query_pairs_mut().append_pair("EnableImages", "false");
-        if let Some(collection_type) = &library.collection_type {
-            url.query_pairs_mut().append_pair(
-                "IncludeItemTypes",
-                match collection_type.as_str() {
-                    "tvshows" => "Episode",
-                    "books" => "Book",
-                    "music" => "Audio",
-                    "movie" => "VideoFile,Movie",
-                    _ => "",
-                },
-            );
-        }
-        url.query_pairs_mut()
-            .append_pair("ParentId", &library.item_id);
-        url.query_pairs_mut()
-            .append_pair("EnableTotalRecordCount", "false");
-
-        let res = client.get(url).perform().await?;
-
-        // Possibly unneeded unless we can use streams
-        let bytes = res.bytes().await?;
-
-        let mut json_reader = JsonStreamReader::new(Cursor::new(bytes));
-
-        json_reader.seek_to(&json_path!["Items"])?;
-        json_reader.begin_array()?;
-
-        while json_reader.has_next()? {
-            let item: Item = json_reader.deserialize_next()?;
-
-            if item.path == Some(path.to_owned()) {
-                return Ok(Some(item));
-            }
-        }
-
-        Ok(None)
-    }
-
     fn fetch_items(
         &self,
         library: &Library,
