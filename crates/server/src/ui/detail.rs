@@ -4,7 +4,7 @@ use actix_web::{
     web::{Data, Path},
     Result,
 };
-use autopulse_database::models::{ProcessStatus, ScanEvent};
+use autopulse_database::models::{FoundStatus, ProcessStatus, ScanEvent};
 use autopulse_service::manager::PulseManager;
 use chrono::NaiveDateTime;
 use maud::{html, Html};
@@ -28,8 +28,8 @@ pub async fn event_detail(
         .map_err(ErrorInternalServerError)?
         .ok_or_else(|| ErrorNotFound("event not found"))?;
 
-    let status: ProcessStatus = ev.process_status.parse().unwrap_or(ProcessStatus::Pending);
-    let status_str: &'static str = status.into();
+    let status = ev.process_status;
+    let status_str = status.as_str();
 
     let targets = ev
         .targets_hit
@@ -43,7 +43,7 @@ pub async fn event_detail(
     // `found_passed` is true when the file was explicitly found OR when
     // the event moved past the found stage (`check_path` disabled).
     let found_done = ev.found_at.is_some();
-    let found_err = ev.found_status == "hash_mismatch";
+    let found_err = ev.found_status == FoundStatus::HashMismatch;
     let found_passed = found_done || (!found_err && status != ProcessStatus::Pending);
 
     let found_state = if found_err {
@@ -53,16 +53,12 @@ pub async fn event_detail(
     } else {
         "pending"
     };
-    let proc_state = if status == ProcessStatus::Complete {
-        "done"
-    } else if status == ProcessStatus::Failed {
-        "error"
-    } else if status == ProcessStatus::Retry {
-        "retry"
-    } else if found_passed {
-        "active"
-    } else {
-        "pending"
+    let proc_state = match status {
+        ProcessStatus::Complete => "done",
+        ProcessStatus::Failed => "error",
+        ProcessStatus::Retry => "retry",
+        ProcessStatus::Pending if found_passed => "active",
+        ProcessStatus::Pending => "pending",
     };
 
     let body = html! {
@@ -123,8 +119,8 @@ pub async fn event_detail(
                             }))
                             (kv("Source", html! { (ev.event_source) }))
                             (kv("Found status", html! {
-                                span.detail__found .{ "detail__found--" (found_class(&ev.found_status)) } {
-                                    (ev.found_status.replace('_', " "))
+                                span.detail__found .{ "detail__found--" (ev.found_status.as_str()) } {
+                                    (ev.found_status.as_str().replace('_', " "))
                                 }
                             }))
                             (kv("Hash", html! {
@@ -274,15 +270,6 @@ fn kv_ts(label: &str, ts: &Option<NaiveDateTime>) -> Html {
             None => html! { span.dim { "\u{2014}" } },
         },
     )
-}
-
-fn found_class(status: &str) -> &'static str {
-    match status {
-        "found" => "found",
-        "not_found" => "not_found",
-        "hash_mismatch" => "hash_mismatch",
-        _ => "unknown",
-    }
 }
 
 fn short(id: &str) -> &str {

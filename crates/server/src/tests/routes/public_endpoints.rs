@@ -86,7 +86,7 @@ async fn stats_endpoint_is_public() {
 }
 
 #[actix_web::test]
-async fn list_rejects_an_unknown_sort_field() {
+async fn list_rejects_an_unknown_sort_field_or_status() {
     let manager = test_manager();
     let app = test::init_service(
         App::new()
@@ -99,6 +99,8 @@ async fn list_rejects_an_unknown_sort_field() {
     for (uri, expected) in [
         ("/list?sort=-file_path", StatusCode::OK),
         ("/list?sort=colour", StatusCode::BAD_REQUEST),
+        ("/list?status=retry", StatusCode::OK),
+        ("/list?status=lost", StatusCode::BAD_REQUEST),
     ] {
         let request = TestRequest::get()
             .uri(uri)

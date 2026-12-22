@@ -12,8 +12,8 @@ pub fn retry_hx_headers() -> String {
 }
 
 pub fn event_row(base: &str, ev: &ScanEvent) -> Html {
-    let status: ProcessStatus = ev.process_status.parse().unwrap_or(ProcessStatus::Pending);
-    let status_str: &'static str = status.into();
+    let status = ev.process_status;
+    let status_str = status.as_str();
 
     html! {
         // `click[!event.target.closest('a,button')]` suppresses the row GET
@@ -60,23 +60,20 @@ pub fn event_rows(base: &str, events: &[ScanEvent]) -> Html {
 /// Uses `beforeend` into tbody, not `outerHTML` on the row: swapping a
 /// bare `<tr>` via `outerHTML` dissolves the parent `<tbody>`, breaking
 /// the `#events-body` SSE/filter target.
-pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_page: u64) -> Html {
-    // Encode `status` too: an attacker-crafted `?status=%26page%3D999` would
-    // otherwise corrupt the infinite-scroll URL.
-    let query = match (status, search.filter(|s| !s.is_empty())) {
-        (Some(s), Some(q)) => format!(
-            "?status={}&search={}&page={next_page}",
-            utf8_percent_encode(s, NON_ALPHANUMERIC),
-            utf8_percent_encode(q, NON_ALPHANUMERIC)
-        ),
-        (Some(s), None) => format!(
-            "?status={}&page={next_page}",
-            utf8_percent_encode(s, NON_ALPHANUMERIC)
-        ),
-        (None, Some(q)) => format!(
-            "?search={}&page={next_page}",
-            utf8_percent_encode(q, NON_ALPHANUMERIC)
-        ),
+pub fn load_more(
+    base: &str,
+    status: Option<ProcessStatus>,
+    search: Option<&str>,
+    next_page: u64,
+) -> Html {
+    let status = status.map(ProcessStatus::as_str);
+    let search = search
+        .filter(|s| !s.is_empty())
+        .map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC));
+    let query = match (status, search) {
+        (Some(s), Some(q)) => format!("?status={s}&search={q}&page={next_page}"),
+        (Some(s), None) => format!("?status={s}&page={next_page}"),
+        (None, Some(q)) => format!("?search={q}&page={next_page}"),
         (None, None) => format!("?page={next_page}"),
     };
     html! {
@@ -95,7 +92,7 @@ pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_pa
 pub fn rows_page(
     base: &str,
     events: &[ScanEvent],
-    status: Option<&str>,
+    status: Option<ProcessStatus>,
     search: Option<&str>,
     page: u64,
     page_size: u8,

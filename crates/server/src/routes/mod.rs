@@ -55,7 +55,7 @@ pub mod stats;
 /// # Responses
 ///
 /// - **200 OK**: Returns a list of [`ScanEvent`](autopulse_database::models::ScanEvent) objects.
-/// - **400 Bad Request**: Returned if a query parameter is invalid, such as an unknown sort field.
+/// - **400 Bad Request**: Returned if a query parameter is invalid, such as an unknown sort field or status.
 /// - **401 Unauthorized**: Returned if the request is not authenticated.
 pub mod list;
 

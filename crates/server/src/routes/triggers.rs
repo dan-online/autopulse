@@ -81,9 +81,9 @@ pub async fn trigger_post(
                     event_source: trigger_name.clone(),
                     file_path: path.clone(),
                     found_status: if !search {
-                        FoundStatus::Found.into()
+                        FoundStatus::Found
                     } else {
-                        FoundStatus::NotFound.into()
+                        FoundStatus::NotFound
                     },
                     can_process: chrono::Utc::now().naive_utc()
                         + chrono::Duration::seconds(

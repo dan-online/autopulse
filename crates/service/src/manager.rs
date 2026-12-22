@@ -16,7 +16,7 @@ use autopulse_database::{
         self, BoolExpressionMethods, EscapeExpressionMethods, ExpressionMethods, OptionalExtension,
         QueryDsl, RunQueryDsl, SelectableHelper, TextExpressionMethods,
     },
-    models::{FoundStatus, NewScanEvent, ScanEvent},
+    models::{FoundStatus, NewScanEvent, ProcessStatus, ScanEvent},
     schema::scan_events::{dsl::scan_events, process_status},
 };
 use notify_debouncer_full::notify;
@@ -147,26 +147,28 @@ impl PulseManager {
         let updated = self
             .database(move |conn| {
                 let now = chrono::Utc::now().naive_utc();
-                diesel::update(
-                    scan_events
-                        .find(&ev_id)
-                        .filter(process_status.eq_any(["complete", "failed", "retry"])),
-                )
+                diesel::update(scan_events.find(&ev_id).filter(process_status.eq_any([
+                    ProcessStatus::Complete,
+                    ProcessStatus::Failed,
+                    ProcessStatus::Retry,
+                ])))
                 .set((
-                    process_status.eq("retry"),
+                    process_status.eq(ProcessStatus::Retry),
                     next_retry_at.eq(diesel::dsl::case_when::<_, _, Nullable<Timestamp>>(
-                        process_status.ne("retry").or(next_retry_at.gt(now)),
+                        process_status
+                            .ne(ProcessStatus::Retry)
+                            .or(next_retry_at.gt(now)),
                         Some(now),
                     )
                     .otherwise(next_retry_at)),
                     updated_at.eq(now),
                     targets_hit.eq(diesel::dsl::case_when::<_, _, Text>(
-                        process_status.eq("complete"),
+                        process_status.eq(ProcessStatus::Complete),
                         "",
                     )
                     .otherwise(targets_hit)),
                     processed_at.eq(diesel::dsl::case_when::<_, _, Nullable<Timestamp>>(
-                        process_status.eq("complete"),
+                        process_status.eq(ProcessStatus::Complete),
                         None::<chrono::NaiveDateTime>,
                     )
                     .otherwise(processed_at)),
@@ -230,7 +232,7 @@ impl PulseManager {
     /// Total matching rows for pagination (independent of LIMIT/OFFSET).
     pub async fn count_events(
         &self,
-        status: Option<String>,
+        status: Option<ProcessStatus>,
         search: Option<String>,
     ) -> anyhow::Result<i64> {
         self.database(move |conn| {
@@ -255,7 +257,7 @@ impl PulseManager {
         mut limit: u8,
         page: u64,
         sort: EventSort,
-        status: Option<String>,
+        status: Option<ProcessStatus>,
         search: Option<String>,
     ) -> anyhow::Result<Vec<ScanEvent>> {
         self.database(move |conn| {
@@ -406,7 +408,7 @@ impl PulseManager {
                     event_source: name.clone(),
                     file_path: path.clone(),
                     can_process: when_process,
-                    found_status: FoundStatus::Found.into(),
+                    found_status: FoundStatus::Found,
                     ..Default::default()
                 };
 

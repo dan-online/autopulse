@@ -2,6 +2,7 @@ use crate::middleware::auth::AuthenticatedUser;
 use actix_web::web::{self, Data};
 use actix_web::{get, HttpResponse};
 use actix_web::{Responder, Result};
+use autopulse_database::models::ProcessStatus;
 use autopulse_service::{event_sort::EventSort, manager::PulseManager};
 use serde::Deserialize;
 
@@ -15,7 +16,7 @@ pub struct ListQuery {
     /// The field to sort the results by, descending unless prefixed with `-`. Can be one of `id`, `file_path`, `process_status`, `event_source`, `created_at`, or `updated_at`. (default: `created_at`)
     sort: EventSort,
     /// Filter the scan events by process status. Can be one of `pending`, `complete`, `retry`, or `failed`.
-    status: Option<String>,
+    status: Option<ProcessStatus>,
     /// Filter the scan events by a search query.
     search: Option<String>,
 }
@@ -43,7 +44,7 @@ pub async fn list(
             query.limit,
             query.page,
             query.sort,
-            query.status.clone(),
+            query.status,
             query.search.clone(),
         )
         .await;

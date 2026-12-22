@@ -1,11 +1,57 @@
 use autopulse_utils::{generate_uuid, Rewrite};
 use chrono::NaiveDateTime;
-use diesel::prelude::*;
-use serde::Serialize;
-use std::{fmt::Display, str::FromStr};
+use diesel::{
+    backend::Backend,
+    deserialize::{self, FromSql, FromSqlRow},
+    expression::AsExpression,
+    prelude::*,
+    serialize::{self, Output, ToSql},
+    sql_types::Text,
+};
+use serde::{Deserialize, Serialize};
+
+/// Stores a status enum as text. The names must match the serde ones, which the API uses.
+macro_rules! text_status {
+    ($status:ident { $($variant:ident => $name:literal),+ $(,)? }) => {
+        impl $status {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name),+
+                }
+            }
+        }
+
+        impl<DB: Backend> ToSql<Text, DB> for $status
+        where
+            str: ToSql<Text, DB>,
+        {
+            fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, DB>) -> serialize::Result {
+                self.as_str().to_sql(out)
+            }
+        }
+
+        impl<DB: Backend> FromSql<Text, DB> for $status
+        where
+            String: FromSql<Text, DB>,
+        {
+            fn from_sql(bytes: DB::RawValue<'_>) -> deserialize::Result<Self> {
+                match String::from_sql(bytes)?.as_str() {
+                    $($name => Ok(Self::$variant),)+
+                    unknown => {
+                        Err(format!("unknown {} '{unknown}'", stringify!($status)).into())
+                    }
+                }
+            }
+        }
+    };
+}
 
 /// The status of a scan event being proccessed by [Targets](crate::service::targets).
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
+)]
+#[serde(rename_all = "snake_case")]
+#[diesel(sql_type = Text)]
 pub enum ProcessStatus {
     Pending,
     Complete,
@@ -13,63 +59,37 @@ pub enum ProcessStatus {
     Failed,
 }
 
+impl ProcessStatus {
+    /// Events that still have targets to reach.
+    pub const QUEUED: [Self; 2] = [Self::Pending, Self::Retry];
+}
+
+text_status!(ProcessStatus {
+    Pending => "pending",
+    Complete => "complete",
+    Retry => "retry",
+    Failed => "failed",
+});
+
 /// Whether a file was found or not.
 ///
 /// Note: only used if [`opts.check_path`](autopulse_service::settings::opts::Opts::check_path) is set.
-#[derive(Serialize)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
+)]
+#[serde(rename_all = "snake_case")]
+#[diesel(sql_type = Text)]
 pub enum FoundStatus {
     Found,
     NotFound,
     HashMismatch,
 }
 
-impl Display for FoundStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let status = match self {
-            Self::Found => "found",
-            Self::NotFound => "not_found",
-            Self::HashMismatch => "hash_mismatch",
-        };
-
-        write!(f, "{status}")
-    }
-}
-
-impl From<FoundStatus> for String {
-    fn from(val: FoundStatus) -> Self {
-        val.to_string()
-    }
-}
-
-impl From<ProcessStatus> for &'static str {
-    fn from(val: ProcessStatus) -> Self {
-        match val {
-            ProcessStatus::Pending => "pending",
-            ProcessStatus::Complete => "complete",
-            ProcessStatus::Retry => "retry",
-            ProcessStatus::Failed => "failed",
-        }
-    }
-}
-
-impl From<ProcessStatus> for String {
-    fn from(val: ProcessStatus) -> Self {
-        <&'static str>::from(val).to_string()
-    }
-}
-
-impl FromStr for ProcessStatus {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "pending" => Ok(Self::Pending),
-            "complete" => Ok(Self::Complete),
-            "retry" => Ok(Self::Retry),
-            "failed" => Ok(Self::Failed),
-            _ => Err(()),
-        }
-    }
-}
+text_status!(FoundStatus {
+    Found => "found",
+    NotFound => "not_found",
+    HashMismatch => "hash_mismatch",
+});
 
 /// Represents a scan event.
 ///
@@ -92,9 +112,9 @@ pub struct ScanEvent {
     /// Optional hash of the file.
     pub file_hash: Option<String>,
     /// The status of the scan event being processed.
-    pub process_status: String,
+    pub process_status: ProcessStatus,
     /// The status of the file being found.
-    pub found_status: String,
+    pub found_status: FoundStatus,
 
     /// The number of times the scan event has failed. Used for retries and is limited to [`opts.max_retries`](/autopulse_service/settings/opts/struct.Opts.html#structfield.max_retries).
     pub failed_times: i32,
@@ -153,7 +173,7 @@ pub struct NewScanEvent {
     pub file_path: String,
     pub file_hash: Option<String>,
 
-    pub found_status: String,
+    pub found_status: FoundStatus,
     pub can_process: NaiveDateTime,
 }
 
@@ -164,7 +184,7 @@ impl Default for NewScanEvent {
             event_source: "unknown".to_string(),
             file_path: "unknown".to_string(),
             file_hash: None,
-            found_status: FoundStatus::NotFound.into(),
+            found_status: FoundStatus::NotFound,
             can_process: chrono::Utc::now().naive_utc(),
         }
     }
@@ -179,4 +199,28 @@ pub struct AppState {
     pub key: String,
     pub value: Vec<u8>,
     pub updated_at: NaiveDateTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statuses_have_the_same_name_in_the_api_and_the_database() {
+        for status in [
+            ProcessStatus::Pending,
+            ProcessStatus::Complete,
+            ProcessStatus::Retry,
+            ProcessStatus::Failed,
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+        }
+        for status in [
+            FoundStatus::Found,
+            FoundStatus::NotFound,
+            FoundStatus::HashMismatch,
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+        }
+    }
 }

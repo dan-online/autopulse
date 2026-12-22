@@ -4,7 +4,7 @@ use crate::settings::Settings;
 use crate::tests::util::manager_with_settings;
 use autopulse_database::{
     diesel::{self, ExpressionMethods, QueryDsl, RunQueryDsl},
-    models::{NewScanEvent, ScanEvent},
+    models::{FoundStatus, NewScanEvent, ProcessStatus, ScanEvent},
     schema::scan_events::dsl::{can_process, created_at, next_retry_at, scan_events},
 };
 use chrono::{NaiveDateTime, TimeDelta};
@@ -93,7 +93,7 @@ async fn waiting_target_leaves_the_event_pending_without_using_a_retry() {
     let ev = queue(&manager, TimeDelta::seconds(1)).await;
 
     let waiting = run(&manager, &ev).await.unwrap();
-    assert_eq!(waiting.process_status, "pending");
+    assert_eq!(waiting.process_status, ProcessStatus::Pending);
     assert_eq!(waiting.targets_hit, "first");
     assert_eq!(waiting.failed_times, 0);
     assert_eq!(waiting.next_retry_at, None);
@@ -101,7 +101,7 @@ async fn waiting_target_leaves_the_event_pending_without_using_a_retry() {
 
     pass_later_wait(&manager, &waiting).await;
     let complete = run(&manager, &ev).await.unwrap();
-    assert_eq!(complete.process_status, "complete");
+    assert_eq!(complete.process_status, ProcessStatus::Complete);
     assert_eq!(complete.targets_hit, "first,later");
     assert_eq!(call_count(&calls), 1);
 }
@@ -115,7 +115,7 @@ async fn exhausted_target_rests_until_the_waiting_one_is_due() {
     let ev = queue(&manager, TimeDelta::seconds(1)).await;
 
     let resting = run(&manager, &ev).await.unwrap();
-    assert_eq!(resting.process_status, "retry");
+    assert_eq!(resting.process_status, ProcessStatus::Retry);
     assert_eq!(resting.next_retry_at, Some(ev.can_process + LATER_WAIT));
 
     run(&manager, &ev).await;
@@ -123,7 +123,7 @@ async fn exhausted_target_rests_until_the_waiting_one_is_due() {
 
     pass_later_wait(&manager, &resting).await;
     let failed = run(&manager, &ev).await.unwrap();
-    assert_eq!(failed.process_status, "failed");
+    assert_eq!(failed.process_status, ProcessStatus::Failed);
     assert_eq!(failed.targets_hit, "later");
     assert_eq!(call_count(&calls), 2);
 }
@@ -136,7 +136,7 @@ async fn backoff_does_not_hold_up_a_target_that_comes_due_during_it() {
     let ev = queue(&manager, LATER_WAIT - TimeDelta::seconds(2)).await;
 
     let retrying = run(&manager, &ev).await.unwrap();
-    assert_eq!(retrying.process_status, "retry");
+    assert_eq!(retrying.process_status, ProcessStatus::Retry);
     assert_eq!(retrying.next_retry_at, Some(ev.can_process + LATER_WAIT));
 }
 
@@ -145,7 +145,7 @@ async fn cleanup_keeps_waiting_events_but_not_finished_ones() {
     let calls = NamedTempFile::new().unwrap();
     let manager = manager_with_settings("cleanup-waiting", settings(&calls, 0));
     let ev = queue(&manager, TimeDelta::seconds(1)).await;
-    assert_eq!(ev.found_status, "not_found");
+    assert_eq!(ev.found_status, FoundStatus::NotFound);
     outlive_cleanup(&manager, &ev).await;
 
     let waiting = run(&manager, &ev).await.expect("a waiting event is kept");
