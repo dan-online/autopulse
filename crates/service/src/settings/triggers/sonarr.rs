@@ -111,19 +111,15 @@ impl TriggerRequest for SonarrRequest {
             Self::Rename {
                 series,
                 renamed_episode_files,
-            } => {
-                let mut paths = vec![];
-
-                for file in renamed_episode_files {
-                    paths.push(ScanPath::removed(file.previous_path.clone()));
-                    paths.push(ScanPath::existing(join_path(
-                        &series.path,
-                        &file.relative_path,
-                    )));
-                }
-
-                paths
-            }
+            } => renamed_episode_files
+                .iter()
+                .flat_map(|file| {
+                    [
+                        ScanPath::removed(file.previous_path.clone()),
+                        ScanPath::existing(join_path(&series.path, &file.relative_path)),
+                    ]
+                })
+                .collect(),
             Self::SeriesDelete { series } => vec![ScanPath::removed(series.path.clone())],
             Self::Download {
                 episode_file,
@@ -131,30 +127,14 @@ impl TriggerRequest for SonarrRequest {
                 series,
                 deleted_files,
             } => {
-                let mut paths: Vec<ScanPath> = vec![];
-
-                if let Some(ef) = episode_file {
-                    paths.push(ScanPath::existing(join_path(
-                        &series.path,
-                        &ef.relative_path,
-                    )));
-                }
-
-                for ef in episode_files {
-                    paths.push(ScanPath::existing(join_path(
-                        &series.path,
-                        &ef.relative_path,
-                    )));
-                }
-
-                for file in deleted_files {
-                    paths.push(ScanPath::removed(join_path(
-                        &series.path,
-                        &file.relative_path,
-                    )));
-                }
-
-                paths
+                episode_file
+                    .iter()
+                    .chain(episode_files)
+                    .map(|file| ScanPath::existing(join_path(&series.path, &file.relative_path)))
+                    .chain(deleted_files.iter().map(|file| {
+                        ScanPath::removed(join_path(&series.path, &file.relative_path))
+                    }))
+                    .collect()
             }
             Self::Test | Self::Other => vec![],
         }

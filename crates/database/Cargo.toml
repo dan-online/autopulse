@@ -41,5 +41,4 @@ openssl-sys = { version = "0.9", optional = true }
 # mysqlclient-sys = "x.x.x"
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tempfile = "3.24.0"

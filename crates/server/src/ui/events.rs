@@ -12,7 +12,8 @@ use serde::{de::IntoDeserializer, Deserialize, Deserializer};
 use crate::ui::{
     auth::{ctx, SessionUser},
     csrf::{self, CsrfToken},
-    events_view, layout,
+    events_view::{self, filter_query},
+    layout,
 };
 
 const PAGE_SIZE: u8 = 25;
@@ -143,20 +144,6 @@ async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html>
             }
         }
     })
-}
-
-fn filter_query(status: Option<ProcessStatus>, search: Option<&str>) -> String {
-    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-    let status = status.map(ProcessStatus::as_str);
-    let search = search
-        .filter(|s| !s.is_empty())
-        .map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC));
-    match (status, search) {
-        (Some(v), Some(q)) => format!("?status={v}&search={q}"),
-        (Some(v), None) => format!("?status={v}"),
-        (None, Some(q)) => format!("?search={q}"),
-        (None, None) => String::new(),
-    }
 }
 
 fn stats_cards(

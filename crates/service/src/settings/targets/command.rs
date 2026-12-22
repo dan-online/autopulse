@@ -80,6 +80,9 @@ impl TryFrom<ProgramConfig> for Program {
 }
 
 impl Command {
+    /// Default timeout in seconds
+    pub const DEFAULT_TIMEOUT: u64 = 10;
+
     pub async fn run(&self, ev: &ScanEvent) -> anyhow::Result<()> {
         let ev_path = ev.get_path(&self.options.rewrite);
 
@@ -96,7 +99,7 @@ impl Command {
             }
         };
 
-        let timeout = Duration::from_secs(self.timeout.unwrap_or(10));
+        let timeout = Duration::from_secs(self.timeout.unwrap_or(Self::DEFAULT_TIMEOUT));
         let output = tokio::time::timeout(timeout, command.output())
             .await
             .map_err(|_| anyhow::anyhow!("command timed out"))??;

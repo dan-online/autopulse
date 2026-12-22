@@ -110,47 +110,35 @@ impl TriggerRequest for SportarrRequest {
             Self::Rename { series } => series
                 .path
                 .clone()
-                .map(|path| vec![ScanPath::existing(path)])
-                .unwrap_or_default(),
+                .map(ScanPath::existing)
+                .into_iter()
+                .collect(),
             Self::SeriesDelete { series } => series
                 .path
                 .clone()
-                .map(|path| vec![ScanPath::removed(path)])
-                .unwrap_or_default(),
+                .map(ScanPath::removed)
+                .into_iter()
+                .collect(),
             Self::Download {
                 episode_file,
                 episode_files,
                 series,
                 deleted_files,
             } => {
-                let mut paths: Vec<ScanPath> = vec![];
-
                 let Some(series_path) = series.path.as_ref() else {
-                    return paths;
+                    return vec![];
                 };
 
-                if let Some(ef) = episode_file {
-                    paths.push(ScanPath::existing(join_path(
-                        series_path,
-                        &ef.relative_path,
-                    )));
-                }
-
-                for ef in episode_files {
-                    paths.push(ScanPath::existing(join_path(
-                        series_path,
-                        &ef.relative_path,
-                    )));
-                }
-
-                for file in deleted_files {
-                    paths.push(ScanPath::removed(join_path(
-                        series_path,
-                        &file.relative_path,
-                    )));
-                }
-
-                paths
+                episode_file
+                    .iter()
+                    .chain(episode_files)
+                    .map(|file| ScanPath::existing(join_path(series_path, &file.relative_path)))
+                    .chain(
+                        deleted_files.iter().map(|file| {
+                            ScanPath::removed(join_path(series_path, &file.relative_path))
+                        }),
+                    )
+                    .collect()
             }
             Self::Test | Self::Other => vec![],
         }

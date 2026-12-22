@@ -103,19 +103,14 @@ impl TriggerRequest for RadarrRequest {
                 movie_file,
                 deleted_files,
             } => {
-                let mut paths = vec![ScanPath::existing(join_path(
+                std::iter::once(ScanPath::existing(join_path(
                     &movie.folder_path,
                     &movie_file.relative_path,
-                ))];
-
-                for file in deleted_files {
-                    paths.push(ScanPath::removed(join_path(
-                        &movie.folder_path,
-                        &file.relative_path,
-                    )));
-                }
-
-                paths
+                )))
+                .chain(deleted_files.iter().map(|file| {
+                    ScanPath::removed(join_path(&movie.folder_path, &file.relative_path))
+                }))
+                .collect()
             }
             Self::Test | Self::Other => vec![],
         }

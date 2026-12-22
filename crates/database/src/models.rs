@@ -10,9 +10,21 @@ use diesel::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Stores a status enum as text. The names must match the serde ones, which the API uses.
+/// Declares a status enum that the database and the API both write as the given names.
 macro_rules! text_status {
-    ($status:ident { $($variant:ident => $name:literal),+ $(,)? }) => {
+    (
+        $(#[$meta:meta])*
+        pub enum $status:ident { $($variant:ident => $name:literal),+ $(,)? }
+    ) => {
+        $(#[$meta])*
+        #[derive(
+            Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
+        )]
+        #[diesel(sql_type = Text)]
+        pub enum $status {
+            $(#[serde(rename = $name)] $variant),+
+        }
+
         impl $status {
             pub const fn as_str(self) -> &'static str {
                 match self {
@@ -46,17 +58,14 @@ macro_rules! text_status {
     };
 }
 
-/// The status of a scan event being processed by [Targets](/autopulse_service/settings/targets/index.html).
-#[derive(
-    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
-)]
-#[serde(rename_all = "snake_case")]
-#[diesel(sql_type = Text)]
-pub enum ProcessStatus {
-    Pending,
-    Complete,
-    Retry,
-    Failed,
+text_status! {
+    /// The status of a scan event being processed by [Targets](/autopulse_service/settings/targets/index.html).
+    pub enum ProcessStatus {
+        Pending => "pending",
+        Complete => "complete",
+        Retry => "retry",
+        Failed => "failed",
+    }
 }
 
 impl ProcessStatus {
@@ -64,32 +73,16 @@ impl ProcessStatus {
     pub const QUEUED: [Self; 2] = [Self::Pending, Self::Retry];
 }
 
-text_status!(ProcessStatus {
-    Pending => "pending",
-    Complete => "complete",
-    Retry => "retry",
-    Failed => "failed",
-});
-
-/// Whether a file was found or not.
-///
-/// Note: only used if [`opts.check_path`](/autopulse_service/settings/opts/struct.Opts.html#structfield.check_path) is set.
-#[derive(
-    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
-)]
-#[serde(rename_all = "snake_case")]
-#[diesel(sql_type = Text)]
-pub enum FoundStatus {
-    Found,
-    NotFound,
-    HashMismatch,
+text_status! {
+    /// Whether a file was found or not.
+    ///
+    /// Note: only used if [`opts.check_path`](/autopulse_service/settings/opts/struct.Opts.html#structfield.check_path) is set.
+    pub enum FoundStatus {
+        Found => "found",
+        NotFound => "not_found",
+        HashMismatch => "hash_mismatch",
+    }
 }
-
-text_status!(FoundStatus {
-    Found => "found",
-    NotFound => "not_found",
-    HashMismatch => "hash_mismatch",
-});
 
 /// Represents a scan event.
 ///
@@ -199,28 +192,4 @@ pub struct AppState {
     pub key: String,
     pub value: Vec<u8>,
     pub updated_at: NaiveDateTime,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn statuses_have_the_same_name_in_the_api_and_the_database() {
-        for status in [
-            ProcessStatus::Pending,
-            ProcessStatus::Complete,
-            ProcessStatus::Retry,
-            ProcessStatus::Failed,
-        ] {
-            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
-        }
-        for status in [
-            FoundStatus::Found,
-            FoundStatus::NotFound,
-            FoundStatus::HashMismatch,
-        ] {
-            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
-        }
-    }
 }

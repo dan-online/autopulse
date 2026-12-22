@@ -57,6 +57,20 @@ pub fn event_rows(base: &str, events: &[ScanEvent]) -> Html {
     html! { @for ev in events { (event_row(base, ev)) } }
 }
 
+/// The `?status=…&search=…` part of an events URL, empty without filters.
+pub fn filter_query(status: Option<ProcessStatus>, search: Option<&str>) -> String {
+    let status = status.map(ProcessStatus::as_str);
+    let search = search
+        .filter(|s| !s.is_empty())
+        .map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC));
+    match (status, search) {
+        (Some(v), Some(q)) => format!("?status={v}&search={q}"),
+        (Some(v), None) => format!("?status={v}"),
+        (None, Some(q)) => format!("?search={q}"),
+        (None, None) => String::new(),
+    }
+}
+
 /// Uses `beforeend` into tbody, not `outerHTML` on the row: swapping a
 /// bare `<tr>` via `outerHTML` dissolves the parent `<tbody>`, breaking
 /// the `#events-body` SSE/filter target.
@@ -66,16 +80,9 @@ pub fn load_more(
     search: Option<&str>,
     next_page: u64,
 ) -> Html {
-    let status = status.map(ProcessStatus::as_str);
-    let search = search
-        .filter(|s| !s.is_empty())
-        .map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC));
-    let query = match (status, search) {
-        (Some(s), Some(q)) => format!("?status={s}&search={q}&page={next_page}"),
-        (Some(s), None) => format!("?status={s}&page={next_page}"),
-        (None, Some(q)) => format!("?search={q}&page={next_page}"),
-        (None, None) => format!("?page={next_page}"),
-    };
+    let filters = filter_query(status, search);
+    let separator = if filters.is_empty() { '?' } else { '&' };
+    let query = format!("{filters}{separator}page={next_page}");
     html! {
         tr.load-more
             hx-get={ (base) "/ui/events/rows" (query) }

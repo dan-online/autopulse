@@ -322,7 +322,6 @@ fn upsert_pending_pg(
 
     // Keep this predicate aligned with the partial index; Postgres checks that
     // match at runtime, and the smoke test covers it.
-
     diesel::insert_into(crate::schema::scan_events::table)
         .values(ev)
         .on_conflict(file_path)

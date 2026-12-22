@@ -97,16 +97,15 @@ impl TriggerRequest for ReadarrRequest {
                 .iter()
                 .map(|book_file| ScanPath::existing(book_file.path.clone()))
                 .collect(),
-            Self::Rename { renamed_book_files } => {
-                let mut paths = vec![];
-
-                for file in renamed_book_files {
-                    paths.push(ScanPath::removed(file.previous_path.clone()));
-                    paths.push(ScanPath::existing(file.path.clone()));
-                }
-
-                paths
-            }
+            Self::Rename { renamed_book_files } => renamed_book_files
+                .iter()
+                .flat_map(|file| {
+                    [
+                        ScanPath::removed(file.previous_path.clone()),
+                        ScanPath::existing(file.path.clone()),
+                    ]
+                })
+                .collect(),
             Self::AuthorDelete { author } | Self::BookDelete { author } => {
                 vec![ScanPath::removed(author.path.clone())]
             }

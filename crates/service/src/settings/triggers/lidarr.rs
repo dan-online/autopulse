@@ -100,16 +100,15 @@ impl TriggerRequest for LidarrRequest {
                 .collect(),
             Self::Rename {
                 renamed_track_files,
-            } => {
-                let mut paths = vec![];
-
-                for file in renamed_track_files {
-                    paths.push(ScanPath::removed(file.previous_path.clone()));
-                    paths.push(ScanPath::existing(file.path.clone()));
-                }
-
-                paths
-            }
+            } => renamed_track_files
+                .iter()
+                .flat_map(|file| {
+                    [
+                        ScanPath::removed(file.previous_path.clone()),
+                        ScanPath::existing(file.path.clone()),
+                    ]
+                })
+                .collect(),
             Self::Retag { track_file } => vec![ScanPath::existing(track_file.path.clone())],
             Self::ArtistDelete { artist } | Self::AlbumDelete { artist } => {
                 vec![ScanPath::removed(artist.path.clone())]

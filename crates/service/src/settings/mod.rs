@@ -111,11 +111,7 @@ pub mod webhooks;
 
 #[doc(hidden)]
 pub fn default_triggers() -> HashMap<String, Trigger> {
-    let mut triggers = HashMap::new();
-
-    triggers.insert("manual".to_string(), Trigger::Manual(Manual::default()));
-
-    triggers
+    HashMap::from([("manual".to_string(), Trigger::Manual(Manual::default()))])
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -386,10 +382,9 @@ impl Settings {
     }
 
     pub fn add_default_manual_trigger(&mut self) -> anyhow::Result<()> {
-        if !self.triggers.contains_key("manual") {
-            self.triggers
-                .insert("manual".to_string(), Trigger::Manual(Manual::default()));
-        }
+        self.triggers
+            .entry("manual".to_string())
+            .or_insert_with(|| Trigger::Manual(Manual::default()));
 
         Ok(())
     }

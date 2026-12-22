@@ -14,7 +14,7 @@
 //!
 //! See [`HookshotWebhook`] for all options
 
-use super::{transport, EventType, WebhookBatch, WebhookEvent};
+use super::{transport, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use html_escape::encode_text;
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,14 @@ pub struct HookshotWebhook {
 }
 
 impl HookshotWebhook {
-    fn summary_line(event: &EventType, trigger: Option<&str>, files: &[String]) -> String {
-        trigger.map_or_else(
+    fn summary_line(
+        WebhookEvent {
+            event,
+            trigger,
+            files,
+        }: &WebhookEvent,
+    ) -> String {
+        trigger.as_ref().map_or_else(
             || {
                 format!(
                     "[{event}] - {} file{} {}",
@@ -63,39 +69,28 @@ impl HookshotWebhook {
             .unwrap_or_else(|| "autopulse".to_string());
         let sections = batch
             .iter()
-            .map(
-                |WebhookEvent {
-                     event,
-                     trigger,
-                     files,
-                 }| {
-                    let summary = Self::summary_line(event, trigger.as_deref(), files);
-                    let files = files.join("\n");
+            .map(|item| {
+                let summary = Self::summary_line(item);
+                let files = item.files.join("\n");
 
-                    format!("{summary}\n{files}")
-                },
-            )
+                format!("{summary}\n{files}")
+            })
             .collect::<Vec<_>>();
         let text = sections.join("\n\n");
         let html = batch
             .iter()
-            .map(
-                |WebhookEvent {
-                     event,
-                     trigger,
-                     files,
-                 }| {
-                    let raw_summary = Self::summary_line(event, trigger.as_deref(), files);
-                    let summary = encode_text(&raw_summary);
-                    let files = files
-                        .iter()
-                        .map(|file| format!("<li><code>{}</code></li>", encode_text(file)))
-                        .collect::<Vec<_>>()
-                        .join("");
+            .map(|item| {
+                let raw_summary = Self::summary_line(item);
+                let summary = encode_text(&raw_summary);
+                let files = item
+                    .files
+                    .iter()
+                    .map(|file| format!("<li><code>{}</code></li>", encode_text(file)))
+                    .collect::<Vec<_>>()
+                    .join("");
 
-                    format!("<li><strong>{summary}</strong><ul>{files}</ul></li>")
-                },
-            )
+                format!("<li><strong>{summary}</strong><ul>{files}</ul></li>")
+            })
             .collect::<Vec<_>>()
             .join("");
         let html = format!("<ul>{html}</ul>");
@@ -123,6 +118,7 @@ impl HookshotWebhook {
 
 #[cfg(test)]
 mod tests {
+    use super::super::EventType;
     use super::*;
 
     fn sample_batch() -> WebhookBatch {
