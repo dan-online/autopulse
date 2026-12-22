@@ -67,9 +67,9 @@ pub mod autopulse;
 ///
 /// See [`Command`] for all options
 pub mod command;
-/// Emby - Emby/Jellyfin target
+/// Emby - Emby/Jellyfin/Silo target
 ///
-/// This target is used to refresh/scan a file in Emby/Jellyfin
+/// This target is used to refresh/scan a file in Emby/Jellyfin, or scan a file in Silo
 ///
 /// # Example
 ///
@@ -93,8 +93,19 @@ pub mod command;
 ///     # replace_all_metadata: false # To only fill in missing metadata and images on refresh
 /// ```
 ///
+/// or
+/// ```yml
+/// targets:
+///   my_silo:
+///     type: silo
+///     url: http://localhost:8096 # Silo's Jellyfin-compatible port, not its web port
+///     token: "sa_<ADMIN_API_KEY>"
+/// ```
+///
+/// Silo has no item refresh endpoint, so it always scans and ignores the metadata options.
+///
 /// See [`Emby`] for all options
-#[doc(alias("jellyfin"))]
+#[doc(alias("jellyfin", "silo"))]
 pub mod emby;
 /// `FileFlows` - `FileFlows` target
 ///
@@ -276,6 +287,7 @@ pub enum TargetType {
     FileFlows,
     Autopulse,
     Audiobookshelf,
+    Silo,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -291,13 +303,14 @@ pub enum Target {
     FileFlows(FileFlows),
     Autopulse(Autopulse),
     Audiobookshelf(Audiobookshelf),
+    Silo(Emby),
 }
 
 impl Target {
     fn rewrite(&self) -> &Option<Rewrite> {
         match self {
             Self::Plex(t) => &t.rewrite,
-            Self::Jellyfin(t) | Self::Emby(t) => &t.rewrite,
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.rewrite,
             Self::Tdarr(t) => &t.rewrite,
             Self::Sonarr(t) => &t.rewrite,
             Self::Radarr(t) => &t.rewrite,
@@ -311,7 +324,7 @@ impl Target {
     fn filter(&self) -> &PathFilter {
         match self {
             Self::Plex(t) => &t.filter,
-            Self::Jellyfin(t) | Self::Emby(t) => &t.filter,
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.filter,
             Self::Tdarr(t) => &t.filter,
             Self::Sonarr(t) => &t.filter,
             Self::Radarr(t) => &t.filter,
@@ -347,6 +360,8 @@ impl TargetProcess for Target {
             Self::FileFlows(t) => t.process(evs).await,
             Self::Autopulse(t) => t.process(evs).await,
             Self::Audiobookshelf(t) => t.process(evs).await,
+            // Silo has no item refresh endpoint, so only scan
+            Self::Silo(t) => Ok(t.scan_each(evs).await),
         }
     }
 }

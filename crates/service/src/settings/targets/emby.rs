@@ -22,9 +22,9 @@ const fn default_true() -> bool {
 
 #[derive(Serialize, Clone, Deserialize)]
 pub struct Emby {
-    /// URL to the Jellyfin/Emby server
+    /// URL to the Jellyfin/Emby server, or Silo's Jellyfin-compatible port
     pub url: String,
-    /// API token for the Jellyfin/Emby server
+    /// API token for the Jellyfin/Emby server, or a Silo admin API key (`sa_` prefix)
     pub token: String,
     /// Metadata refresh mode (default: `FullRefresh`)
     #[serde(default)]
@@ -332,6 +332,23 @@ impl Emby {
         handle.abort();
 
         Ok((found_in_library, not_found_in_library))
+    }
+
+    /// Scans events one request at a time, because Silo rejects a whole batch over one bad path
+    pub(super) async fn scan_each(&self, evs: &[&ScanEvent]) -> Vec<String> {
+        let mut succeeded = Vec::new();
+
+        for ev in evs {
+            match self.scan(&[ev]).await {
+                Ok(()) => {
+                    debug!("scanned file: {}", ev.file_path);
+                    succeeded.push(ev.id.clone());
+                }
+                Err(e) => error!("failed to scan file '{}': {}", ev.file_path, e),
+            }
+        }
+
+        succeeded
     }
 
     // not as effective as refreshing the item, but good enough
