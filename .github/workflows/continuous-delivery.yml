@@ -49,7 +49,8 @@ jobs:
       - name: Package binary
         env:
           TARGET: ${{ matrix.target }}
-        run: tar -czf "autopulse-$TARGET.tar.gz" -C result/bin autopulse
+        # Nix store files are read-only, which would make the next update prompt or fail.
+        run: tar --mode=755 -czf "autopulse-$TARGET.tar.gz" -C result/bin autopulse
 
       - name: Upload release asset
         if: github.event_name == 'release'
