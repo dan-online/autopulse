@@ -30,6 +30,10 @@
             "matchManagers": ["cargo"],
             "matchFileNames": ["Cargo.toml"],
             "groupName": "workspace dependencies"
+        },
+        {
+            "matchUpdateTypes": ["lockFileMaintenance"],
+            "groupName": null
         }
     ]
 }
