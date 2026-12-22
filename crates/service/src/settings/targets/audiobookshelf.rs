@@ -4,7 +4,7 @@ use crate::settings::rewrite::Rewrite;
 use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
-use autopulse_utils::get_url;
+use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error};
@@ -47,6 +47,15 @@ pub struct LibrariesResponse {
     pub libraries: Vec<Library>,
 }
 
+fn matching_library_id<'a>(path: &str, libraries: &'a [Library]) -> Option<&'a str> {
+    let path = RuntimePath::new(path);
+    libraries
+        .iter()
+        .flat_map(|library| &library.folders)
+        .find(|folder| path.starts_with(RuntimePath::new(&folder.full_path)))
+        .map(|folder| folder.library_id.as_str())
+}
+
 impl Audiobookshelf {
     async fn get_client(&self) -> anyhow::Result<reqwest::Client> {
         let mut headers = header::HeaderMap::new();
@@ -75,7 +84,7 @@ impl Audiobookshelf {
     //     Ok(body.user.token)
     // }
 
-    async fn scan(&self, ev: &ScanEvent, library_id: String) -> anyhow::Result<()> {
+    async fn scan(&self, ev: &ScanEvent, library_id: &str) -> anyhow::Result<()> {
         let client = self.get_client().await?;
         let url = get_url(&self.url)?.join("api/watcher/update")?;
 
@@ -105,23 +114,6 @@ impl Audiobookshelf {
 
         Ok(body.libraries)
     }
-
-    async fn choose_library(
-        &self,
-        ev: &ScanEvent,
-        libraries: &[Library],
-    ) -> anyhow::Result<Option<String>> {
-        for library in libraries {
-            for folder in library.folders.iter() {
-                if ev.get_path(&self.rewrite).starts_with(&folder.full_path) {
-                    debug!("found library: {}", folder.library_id);
-                    return Ok(Some(folder.library_id.clone()));
-                }
-            }
-        }
-
-        Ok(None)
-    }
 }
 
 impl TargetProcess for Audiobookshelf {
@@ -136,23 +128,40 @@ impl TargetProcess for Audiobookshelf {
         }
 
         for ev in evs {
-            match self.choose_library(ev, &libraries).await {
-                Ok(Some(library_id)) => {
-                    if let Err(e) = self.scan(ev, library_id).await {
-                        error!("failed to scan audiobookshelf: {}", e);
-                    } else {
-                        succeeded.push(ev.id.clone());
-                    }
-                }
-                Ok(None) => {
-                    error!("no library found for {}", ev.get_path(&self.rewrite));
-                }
-                Err(e) => {
-                    error!("failed to choose library: {}", e);
-                }
+            let ev_path = ev.get_path(&self.rewrite);
+            let Some(library_id) = matching_library_id(&ev_path, &libraries) else {
+                error!("no library found for {ev_path}");
+                continue;
+            };
+            debug!("found library: {library_id}");
+
+            match self.scan(ev, library_id).await {
+                Ok(()) => succeeded.push(ev.id.clone()),
+                Err(e) => error!("failed to scan audiobookshelf: {e}"),
             }
         }
 
         Ok(succeeded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_folder_match_requires_a_component_boundary() {
+        let libraries = [Library {
+            folders: vec![LibraryFolder {
+                full_path: "/books".to_string(),
+                library_id: "books".to_string(),
+            }],
+        }];
+
+        assert_eq!(
+            matching_library_id("/books/Novel.m4b", &libraries),
+            Some("books")
+        );
+        assert_eq!(matching_library_id("/books2/Novel.m4b", &libraries), None);
     }
 }

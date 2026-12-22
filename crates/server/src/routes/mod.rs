@@ -55,6 +55,7 @@ pub mod stats;
 /// # Responses
 ///
 /// - **200 OK**: Returns a list of [`ScanEvent`](autopulse_database::models::ScanEvent) objects.
+/// - **400 Bad Request**: Returned if a query parameter is invalid, such as an unknown sort field.
 /// - **401 Unauthorized**: Returned if the request is not authenticated.
 pub mod list;
 
@@ -68,7 +69,7 @@ pub mod list;
 /// - **401 Unauthorized**: Returned if the request is not authenticated.
 pub mod login;
 
-/// GET/POST - `/trigger/{name}`
+/// GET/POST - `/triggers/{name}`
 ///
 /// Triggers a new scan event. Where name is as defined in the settings file.
 ///
@@ -95,7 +96,7 @@ pub mod login;
 /// ```
 ///
 /// ```bash
-/// $ curl -u 'admin:password' 'http://localhost:8080/trigger/my_manual?path=/path/to/file'
+/// $ curl -u 'admin:password' 'http://localhost:2875/triggers/my_manual?path=/path/to/file'
 /// {
 ///     ...
 /// }

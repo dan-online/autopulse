@@ -19,6 +19,7 @@ use autopulse_service::settings::{opts::Opts, Settings};
 use autopulse_utils::tracing_appender::non_blocking::WorkerGuard;
 use autopulse_utils::{setup_logs, Rotation};
 use clap::Parser;
+use std::process::ExitCode;
 use tracing::{debug, error, info, warn};
 
 /// Arguments for CLI
@@ -162,20 +163,18 @@ fn setup() -> anyhow::Result<(Settings, Option<WorkerGuard>)> {
 }
 
 #[doc(hidden)]
-pub fn main() -> anyhow::Result<()> {
-    match setup() {
-        Ok((settings, guard)) => {
-            info!("💫 autopulse v{} starting up...", env!("CARGO_PKG_VERSION"),);
-            settings.log_summary();
+pub fn main() -> ExitCode {
+    let result = setup().and_then(|(settings, guard)| {
+        info!("💫 autopulse v{} starting up...", env!("CARGO_PKG_VERSION"));
+        settings.log_summary();
+        run(settings, guard)
+    });
 
-            if let Err(e) = run(settings, guard) {
-                error!("{:?}", e);
-            }
-        }
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!("{:?}", e);
+            error!("{e:?}");
+            ExitCode::FAILURE
         }
     }
-
-    Ok(())
 }

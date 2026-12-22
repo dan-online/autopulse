@@ -1,4 +1,4 @@
-use crate::routes::{index::hello, stats::stats, status::status};
+use crate::routes::{index::hello, list::list, stats::stats, status::status};
 use actix_web::{
     http::StatusCode,
     test::{self, TestRequest},
@@ -77,6 +77,30 @@ async fn stats_endpoint_is_public() {
     let response = test::call_service(&app, TestRequest::get().uri("/stats").to_request()).await;
 
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[actix_web::test]
+async fn list_rejects_an_unknown_sort_field() {
+    let manager = test_manager();
+    let app = test::init_service(
+        App::new()
+            .service(list)
+            .app_data(basic::Config::default().realm("Restricted area"))
+            .app_data(Data::new(manager)),
+    )
+    .await;
+
+    for (uri, expected) in [
+        ("/list?sort=-file_path", StatusCode::OK),
+        ("/list?sort=colour", StatusCode::BAD_REQUEST),
+    ] {
+        let request = TestRequest::get()
+            .uri(uri)
+            .insert_header(("Authorization", test_auth_header()))
+            .to_request();
+        let response = test::call_service(&app, request).await;
+        assert_eq!(response.status(), expected, "{uri}");
+    }
 }
 
 #[actix_web::test]

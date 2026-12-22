@@ -61,7 +61,8 @@ impl Timer {
 ///   EpisodeFileDelete:
 ///     wait: 2
 /// ```
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(from = "HashMap<String, Timer>", into = "HashMap<String, Timer>")]
 pub struct EventTimers {
     timers: HashMap<String, Timer>,
 }
@@ -72,19 +73,20 @@ impl EventTimers {
     }
 }
 
-impl<'de> Deserialize<'de> for EventTimers {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let map: HashMap<String, Timer> = HashMap::deserialize(deserializer)?;
-
-        Ok(Self {
-            timers: map
+impl From<HashMap<String, Timer>> for EventTimers {
+    fn from(timers: HashMap<String, Timer>) -> Self {
+        Self {
+            timers: timers
                 .into_iter()
-                .map(|(k, v)| (k.to_lowercase(), v))
+                .map(|(event, timer)| (event.to_lowercase(), timer))
                 .collect(),
-        })
+        }
+    }
+}
+
+impl From<EventTimers> for HashMap<String, Timer> {
+    fn from(event_timers: EventTimers) -> Self {
+        event_timers.timers
     }
 }
 

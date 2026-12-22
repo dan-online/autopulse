@@ -11,6 +11,8 @@ mod join_path;
 #[doc(hidden)]
 mod logs;
 #[doc(hidden)]
+mod pattern;
+#[doc(hidden)]
 mod runtime_path;
 #[doc(hidden)]
 mod sify;
@@ -25,6 +27,7 @@ pub use get_timestamp::*;
 pub use get_url::*;
 pub use join_path::*;
 pub use logs::*;
+pub use pattern::*;
 pub use rewrite::*;
 pub use runtime_path::*;
 pub use sify::*;

@@ -107,7 +107,7 @@ fn invalid_target_include_regex_is_rejected() {
 
     assert!(res.is_err());
     let msg = res.err().unwrap().to_string();
-    assert!(msg.contains("invalid filter.include regex"));
+    assert!(msg.contains("invalid regex `[unclosed`"));
 }
 
 #[test]
@@ -121,5 +121,5 @@ fn invalid_target_exclude_regex_is_rejected() {
 
     assert!(res.is_err());
     let msg = res.err().unwrap().to_string();
-    assert!(msg.contains("invalid filter.exclude regex"));
+    assert!(msg.contains("invalid regex `[unclosed`"));
 }

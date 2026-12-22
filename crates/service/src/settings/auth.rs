@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Auth {
     /// Whether authentication is enabled (default: true)
-    #[serde(skip_serializing)]
     pub enabled: bool,
     /// Username for basic auth (default: admin)
     pub username: String,

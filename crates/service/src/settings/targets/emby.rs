@@ -264,7 +264,7 @@ impl Emby {
                     "tvshows" => "Episode",
                     "books" => "Book",
                     "music" => "Audio",
-                    "movie" => "VideoFile,Movie",
+                    "movies" => "VideoFile,Movie",
                     _ => "",
                 },
             );

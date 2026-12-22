@@ -230,6 +230,8 @@ fn cancelled_database_work_keeps_its_slot_until_finished() {
 #[tokio::test]
 #[cfg(feature = "sqlite")]
 async fn pagination_breaks_ties_by_id_and_rejects_overflow() {
+    use crate::event_sort::EventSort;
+
     let manager = crate::tests::util::fresh_manager("pagination");
     manager
         .database(|conn| {
@@ -248,23 +250,26 @@ async fn pagination_breaks_ties_by_id_and_rejects_overflow() {
         .await
         .unwrap();
     for (sort, expected) in [
-        (None, ["c", "b", "a"]),
-        (Some("-created_at".to_string()), ["a", "b", "c"]),
+        (EventSort::default(), ["c", "b", "a"]),
+        (
+            "-created_at".to_string().try_into().unwrap(),
+            ["a", "b", "c"],
+        ),
     ] {
         for (page, expected_id) in expected.iter().enumerate() {
             let rows = manager
-                .get_events(1, page as u64 + 1, sort.clone(), None, None)
+                .get_events(1, page as u64 + 1, sort, None, None)
                 .await
                 .unwrap();
             assert_eq!(&rows[0].id, expected_id);
         }
     }
     assert!(manager
-        .get_events(100, u64::MAX, None, None, None)
+        .get_events(100, u64::MAX, EventSort::default(), None, None)
         .await
         .is_err());
     assert!(manager
-        .get_events(1, i64::MAX as u64 + 2, None, None, None)
+        .get_events(1, i64::MAX as u64 + 2, EventSort::default(), None, None)
         .await
         .is_err());
 }

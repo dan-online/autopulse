@@ -2,7 +2,7 @@ use crate::settings::path_filter::PathFilter;
 use crate::settings::rewrite::Rewrite;
 use crate::settings::timer::Timer;
 use crate::settings::triggers::TriggerConfig;
-use autopulse_utils::regex::Regex;
+use autopulse_utils::Pattern;
 use notify_debouncer_full::{
     new_debouncer_opt,
     notify::{
@@ -58,7 +58,7 @@ pub struct Notify {
     #[serde(default)]
     pub backend: NotifyBackendType,
     /// Filter by regex
-    pub filters: Option<Vec<String>>,
+    pub filters: Option<Vec<Pattern>>,
 
     /// Targets to exclude
     #[serde(default)]
@@ -103,17 +103,8 @@ impl Notify {
 
         let mut path = path.unwrap().to_string_lossy().to_string();
 
-        if let Some(ref filters) = self.filters {
-            let mut matched = false;
-
-            for regex in filters {
-                if Regex::new(regex)?.is_match(&path) {
-                    matched = true;
-                    break;
-                }
-            }
-
-            if !matched {
+        if let Some(filters) = &self.filters {
+            if !filters.iter().any(|filter| filter.is_match(&path)) {
                 return Ok(());
             }
         }

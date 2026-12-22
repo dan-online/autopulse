@@ -479,6 +479,49 @@ mod tests {
     }
 
     #[test]
+    fn settings_survive_being_saved_and_loaded_again() {
+        let configured = serde_json::json!({
+            "auth": { "enabled": false },
+            "triggers": {
+                "sonarr": {
+                    "type": "sonarr",
+                    "rewrite": { "from": "^/tv", "to": "/media/tv" },
+                    "event_timers": { "Download": { "wait": 10 } },
+                    "filter": { "exclude": ["/samples/"] }
+                },
+                "notify": { "type": "notify", "paths": ["/watch"], "filters": ["mkv$"] }
+            }
+        });
+        let settings: Settings = serde_json::from_value(configured).unwrap();
+        let saved = serde_json::to_value(&settings).unwrap();
+        let loaded: Settings = serde_json::from_value(saved.clone()).unwrap();
+
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), saved);
+        assert!(!loaded.auth.enabled);
+        let sonarr = &loaded.triggers["sonarr"];
+        assert_eq!(
+            sonarr.get_timer(Some("Download".to_string())).wait,
+            Some(10)
+        );
+        assert_eq!(
+            sonarr
+                .get_rewrite()
+                .unwrap()
+                .rewrite_path("/tv/Show".to_string()),
+            "/media/tv/Show"
+        );
+    }
+
+    #[test]
+    fn invalid_notify_filter_is_rejected_at_config_load() {
+        let result = serde_json::from_value::<Trigger>(serde_json::json!({
+            "type": "notify", "paths": ["/watch"], "filters": ["[unclosed"]
+        }));
+        let message = result.err().unwrap().to_string();
+        assert!(message.contains("invalid regex `[unclosed`"), "{message}");
+    }
+
+    #[test]
     fn normalize_adds_manual_trigger_to_present_empty_trigger_map() {
         let mut settings: Settings =
             serde_json::from_str(r#"{"triggers":{}}"#).expect("settings should load");

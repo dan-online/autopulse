@@ -1,4 +1,4 @@
-use regex::Regex;
+use crate::Pattern;
 use serde::{Deserialize, Serialize};
 
 /// Rewrites
@@ -19,107 +19,95 @@ use serde::{Deserialize, Serialize};
 ///     to: /production
 ///   - from: '^/old/path/(.*)$'
 ///     to: '/new/path/$1'
-/// ``````
-#[derive(Serialize, Clone)]
+/// ```
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(try_from = "RewriteConfig", into = "Vec<SingleRewrite>")]
 pub struct Rewrite {
     pub(crate) rewrites: Vec<SingleRewrite>,
-    #[serde(skip)]
-    compiled: Vec<(Regex, String)>,
 }
 
-impl<'de> Deserialize<'de> for Rewrite {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Inner {
-            Single(SingleRewrite),
-            Multiple(Vec<SingleRewrite>),
-        }
-
-        let inner = Inner::deserialize(deserializer)?;
-
-        let rewrites = match inner {
-            Inner::Single(single) => {
-                vec![single]
-            }
-            Inner::Multiple(multiple) => multiple,
-        };
-
-        let compiled = rewrites
-            .iter()
-            .map(|r| {
-                let re = Regex::new(&r.from).map_err(|e| {
-                    serde::de::Error::custom(format!(
-                        "invalid regex '{}' in rewrite 'from' field: {e}",
-                        r.from
-                    ))
-                })?;
-                Ok((re, r.to.clone()))
-            })
-            .collect::<Result<Vec<_>, D::Error>>()?;
-
-        Ok(Self { rewrites, compiled })
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
 pub struct SingleRewrite {
     /// Path to rewrite from
-    pub from: String,
+    pub from: Pattern,
     /// Path to rewrite to
     pub to: String,
 }
 
+/// The accepted config shapes, holding plain text so that an invalid regex is
+/// reported as itself instead of as "did not match any variant".
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RewriteConfig {
+    Single(RewriteText),
+    Multiple(Vec<RewriteText>),
+}
+
+#[derive(Deserialize)]
+struct RewriteText {
+    from: String,
+    to: String,
+}
+
+impl TryFrom<RewriteText> for SingleRewrite {
+    type Error = anyhow::Error;
+
+    fn try_from(text: RewriteText) -> Result<Self, Self::Error> {
+        Ok(Self {
+            from: text.from.try_into()?,
+            to: text.to,
+        })
+    }
+}
+
+impl TryFrom<RewriteConfig> for Rewrite {
+    type Error = anyhow::Error;
+
+    fn try_from(config: RewriteConfig) -> Result<Self, Self::Error> {
+        let texts = match config {
+            RewriteConfig::Single(text) => vec![text],
+            RewriteConfig::Multiple(texts) => texts,
+        };
+
+        Ok(Self {
+            rewrites: texts
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl From<Rewrite> for Vec<SingleRewrite> {
+    fn from(rewrite: Rewrite) -> Self {
+        rewrite.rewrites
+    }
+}
+
 impl Rewrite {
     pub fn rewrite_path(&self, path: String) -> String {
-        let mut result = path;
-
-        for (from_regex, to) in &self.compiled {
-            result = from_regex.replace_all(&result, to).to_string();
-        }
-
-        result
+        self.rewrites.iter().fold(path, |path, rewrite| {
+            rewrite.from.replace_all(&path, &rewrite.to)
+        })
     }
 
     #[cfg(test)]
     pub fn single(from: &str, to: &str) -> Self {
-        let rewrites = vec![SingleRewrite {
-            from: from.to_string(),
-            to: to.to_string(),
-        }];
-        // In test helpers, an invalid pattern should fail loudly rather
-        // than silently produce a no-op rewrite that hides setup bugs.
-        let compiled = rewrites
-            .iter()
-            .map(|r| {
-                let re = Regex::new(&r.from)
-                    .unwrap_or_else(|e| panic!("invalid regex {:?} in test helper: {e}", r.from));
-                (re, r.to.clone())
-            })
-            .collect();
-        Self { rewrites, compiled }
+        Self::multiple(vec![(from, to)])
     }
 
     #[cfg(test)]
     pub fn multiple(rewrites: Vec<(&str, &str)>) -> Self {
-        let rewrites: Vec<SingleRewrite> = rewrites
+        let texts = rewrites
             .into_iter()
-            .map(|(from, to)| SingleRewrite {
+            .map(|(from, to)| RewriteText {
                 from: from.to_string(),
                 to: to.to_string(),
             })
             .collect();
-        let compiled = rewrites
-            .iter()
-            .map(|r| {
-                let re = Regex::new(&r.from)
-                    .unwrap_or_else(|e| panic!("invalid regex {:?} in test helper: {e}", r.from));
-                (re, r.to.clone())
-            })
-            .collect();
-        Self { rewrites, compiled }
+
+        RewriteConfig::Multiple(texts)
+            .try_into()
+            .expect("test rewrites should be valid regexes")
     }
 }

@@ -1,5 +1,6 @@
 use super::runner::PulseRunner;
 
+use crate::event_sort::{EventSort, SortColumn};
 use crate::settings::triggers::Trigger;
 use crate::settings::webhooks::{EventType, WebhookManager};
 use crate::settings::Settings;
@@ -253,7 +254,7 @@ impl PulseManager {
         &self,
         mut limit: u8,
         page: u64,
-        sort: Option<String>,
+        sort: EventSort,
         status: Option<String>,
         search: Option<String>,
     ) -> anyhow::Result<Vec<ScanEvent>> {
@@ -269,44 +270,25 @@ impl PulseManager {
                 limit = 100;
             }
 
-            if let Some(mut sort) = sort {
-                let mut direction = "desc";
-
-                if sort.starts_with('-') {
-                    direction = "asc";
-                    sort = sort[1..].to_string();
-                }
-
-                if direction == "asc" {
-                    query = match sort.as_str() {
-                        "id" => query.order(id.asc()),
-                        "file_path" => query.order(file_path.asc()),
-                        "process_status" => query.order(process_status.asc()),
-                        "event_source" => query.order(event_source.asc()),
-                        "created_at" => query.order(created_at.asc()),
-                        "updated_at" => query.order(updated_at.asc()),
-                        _ => {
-                            return Err(anyhow::anyhow!("invalid sort field"));
-                        }
-                    };
-                    query = query.then_order_by(id.asc());
-                } else {
-                    query = match sort.as_str() {
-                        "id" => query.order(id.desc()),
-                        "file_path" => query.order(file_path.desc()),
-                        "process_status" => query.order(process_status.desc()),
-                        "event_source" => query.order(event_source.desc()),
-                        "created_at" => query.order(created_at.desc()),
-                        "updated_at" => query.order(updated_at.desc()),
-                        _ => {
-                            return Err(anyhow::anyhow!("invalid sort field"));
-                        }
-                    };
-                    query = query.then_order_by(id.desc());
-                }
-            } else {
-                query = query.order((created_at.desc(), id.desc()));
+            // A macro because every Diesel column is its own type. The id breaks ties,
+            // so that pages never overlap.
+            macro_rules! order_by {
+                ($column:expr) => {
+                    if sort.ascending {
+                        query.order(($column.asc(), id.asc()))
+                    } else {
+                        query.order(($column.desc(), id.desc()))
+                    }
+                };
             }
+            query = match sort.column {
+                SortColumn::Id => order_by!(id),
+                SortColumn::FilePath => order_by!(file_path),
+                SortColumn::ProcessStatus => order_by!(process_status),
+                SortColumn::EventSource => order_by!(event_source),
+                SortColumn::CreatedAt => order_by!(created_at),
+                SortColumn::UpdatedAt => order_by!(updated_at),
+            };
 
             if let Some(search) = search {
                 let escaped = escape_like_pattern(&search.to_lowercase());

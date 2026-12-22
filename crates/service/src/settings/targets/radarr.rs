@@ -69,7 +69,8 @@ impl Radarr {
             .map_err(Into::into)
     }
 
-    async fn get_movies(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<i64>> {
+    /// The ids of the events for each movie they belong to; events without a movie are left out.
+    async fn get_movies(&self, evs: &[&ScanEvent]) -> anyhow::Result<HashMap<i64, Vec<String>>> {
         let client = self.get_client()?;
 
         let url = get_url(&self.url)?.join("api/v3/movie")?;
@@ -87,14 +88,16 @@ impl Radarr {
                     .entry(movie_id)
                     .or_default()
                     .push(ev.id.clone());
+            } else {
+                error!("no movie found for '{ev_path}'");
             }
         }
 
-        // TODO: per-movie commands would let us isolate partial failures,
-        // but the serial-POST cost on large imports outweighs that today.
-        Ok(to_be_refreshed.into_keys().collect())
+        Ok(to_be_refreshed)
     }
 
+    // TODO: per-movie commands would let us isolate partial failures,
+    // but the serial-POST cost on large imports outweighs that today.
     async fn refresh_movies(&self, movie_ids: Vec<i64>) -> anyhow::Result<()> {
         let client = self.get_client()?;
         let url = get_url(&self.url)?.join("api/v3/command")?;
@@ -106,20 +109,17 @@ impl Radarr {
 
 impl TargetProcess for Radarr {
     async fn process(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<String>> {
-        let mut succeeded = Vec::new();
-
         let movies = self.get_movies(evs).await?;
 
-        match self.refresh_movies(movies).await {
-            Ok(()) => {
-                succeeded.extend(evs.iter().map(|ev| ev.id.clone()));
-            }
-            Err(e) => {
-                error!("failed to refresh movies: {e}");
-            }
+        // Radarr refreshes its whole library when it is sent no movie ids.
+        if movies.is_empty() {
+            return Ok(Vec::new());
         }
 
-        Ok(succeeded)
+        self.refresh_movies(movies.keys().copied().collect())
+            .await?;
+
+        Ok(movies.into_values().flatten().collect())
     }
 }
 

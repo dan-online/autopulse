@@ -4,7 +4,7 @@ use actix_web::{
     web::{Data, Path, Query},
     HttpRequest, Result,
 };
-use autopulse_service::manager::PulseManager;
+use autopulse_service::{event_sort::EventSort, manager::PulseManager};
 use maud::{html, Html};
 use serde::Deserialize;
 
@@ -40,7 +40,7 @@ async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html>
         .get_events(
             PAGE_SIZE,
             page,
-            None,
+            EventSort::default(),
             status.map(String::from),
             search.map(String::from),
         )
@@ -279,7 +279,7 @@ pub async fn events_rows(
         .get_events(
             PAGE_SIZE,
             page,
-            None,
+            EventSort::default(),
             status.map(String::from),
             search.map(String::from),
         )
