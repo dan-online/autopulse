@@ -82,7 +82,10 @@ let
         cargoArtifacts = builder.buildDepsOnly (
           ciArgs
           // {
-            buildPhaseCargoCommand = "cargoWithProfile check ${commonArgs.cargoExtraArgs} --all-targets";
+            # Only Clippy reuses `cargo check` output, and static builds are not linted.
+            buildPhaseCargoCommand = lib.optionalString (
+              !static
+            ) "cargoWithProfile check ${commonArgs.cargoExtraArgs} --all-targets";
           }
         );
       };
