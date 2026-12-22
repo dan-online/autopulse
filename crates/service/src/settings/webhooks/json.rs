@@ -1,3 +1,19 @@
+//! JSON - generic structured webhook payload
+//!
+//! Sends a stable JSON object with an `events` array for generic webhook
+//! consumers
+//!
+//! # Example
+//!
+//! ```yml
+//! webhooks:
+//!   my_json:
+//!     type: json
+//!     url: "https://example.com/webhooks/autopulse"
+//! ```
+//!
+//! See [`JsonWebhook`] for all options
+
 use super::{transport, WebhookBatch, WebhookEvent};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};

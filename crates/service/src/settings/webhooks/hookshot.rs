@@ -1,3 +1,19 @@
+//! Hookshot - Matrix Hookshot inbound webhook
+//!
+//! Sends a Matrix Hookshot-compatible JSON body with `text`, generated `html`,
+//! and an optional `username`
+//!
+//! # Example
+//!
+//! ```yml
+//! webhooks:
+//!   my_hookshot:
+//!     type: hookshot
+//!     url: "https://matrix.example.com/_matrix/hookshot/webhook/..."
+//! ```
+//!
+//! See [`HookshotWebhook`] for all options
+
 use super::{transport, EventType, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use html_escape::encode_text;

@@ -1,3 +1,27 @@
+//! Command - Command target
+//!
+//! This target is used to run a command to process a file
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   list:
+//!     type: command
+//!     raw: "echo $FILE_PATH >> list.log"
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! targets:
+//!   list:
+//!     type: command
+//!     path: "/path/to/script.sh"
+//! ```
+//!
+//! See [`Command`] for all options
+
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use autopulse_database::models::ScanEvent;
@@ -17,6 +41,7 @@ pub struct Command {
     ///
     /// Example: `5`
     pub timeout: Option<u64>,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

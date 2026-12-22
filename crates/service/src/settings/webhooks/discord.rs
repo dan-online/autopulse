@@ -1,3 +1,28 @@
+//! Discord - Discord Webhook
+//!
+//! Sends a message to a Discord Webhook on events
+//!
+//! # Example
+//!
+//! ```yml
+//! webhooks:
+//!   my_discord:
+//!     type: discord
+//!     url: "https://discord.com/api/webhooks/..."
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! webhooks:
+//!   my_discord:
+//!     type: discord
+//!     avatar_url: "https://example.com/avatar.png"
+//!     username: "autopulse"
+//! ```
+//!
+//! See [`DiscordWebhook`] for all options
+
 use super::{transport, EventType, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use serde::{de::Error as _, Deserialize, Serialize};

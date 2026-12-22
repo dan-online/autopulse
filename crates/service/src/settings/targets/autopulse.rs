@@ -1,3 +1,32 @@
+//! Autopulse - Autopulse target
+//!
+//! This target is used to process a file in another instance of Autopulse
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   autopulse:
+//!     type: autopulse
+//!     url: http://localhost:2875
+//!     auth:
+//!       username: "admin"
+//!       password: "password"
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   autopulse:
+//!     type: autopulse
+//!     url: http://localhost:2875
+//!     auth:
+//!       username: "admin"
+//!       password: "password"
+//!     trigger: "other"
+//! ```
+//!
+//! See [`Autopulse`] for all options
+
 use super::{Request, RequestBuilderPerform};
 use crate::settings::options::TargetOptions;
 use crate::settings::{auth::Auth, targets::TargetProcess};
@@ -18,6 +47,7 @@ pub struct Autopulse {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

@@ -1,3 +1,36 @@
+//! Notify - Notify trigger
+//!
+//! Cross-platform monitoring for a directory to process based on file events
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_notify:
+//!     type: notify
+//!     paths:
+//!       - "/path/to/monitor"
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_notify:
+//!     type: notify
+//!     paths:
+//!       - "/downloads"
+//!     recursive: false
+//!     rewrite:
+//!       from: "/downloads"
+//!       to: "/media"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Notify`] for all options
+
 use crate::settings::options::TriggerOptions;
 use autopulse_utils::Pattern;
 use notify_debouncer_full::{
@@ -57,6 +90,7 @@ pub struct Notify {
 
     /// Debounce timeout in seconds (default: 2)
     pub debounce: Option<u64>,
+    /// Options every trigger accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TriggerOptions,
 }

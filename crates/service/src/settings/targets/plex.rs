@@ -1,3 +1,40 @@
+//! Plex - Plex target
+//!
+//! This target is used to scan a file in Plex
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//!     refresh: true
+//!     analyze: true
+//!     empty_trash: true
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//!     debounce:
+//!       wait: 60 # scan a folder once, after 60 seconds without new files
+//! ```
+//!
+//! See [`Plex`] for all options
+
 use super::{Request, RequestBuilderPerform};
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
@@ -40,6 +77,7 @@ pub struct Plex {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

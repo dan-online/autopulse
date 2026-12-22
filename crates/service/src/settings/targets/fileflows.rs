@@ -1,3 +1,18 @@
+//! `FileFlows` - `FileFlows` target
+//!
+//! This target is used to process a file in `FileFlows`
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   fileflows:
+//!     type: fileflows
+//!     url: http://localhost:5000
+//! ```
+//!
+//! See [`FileFlows`] for all options
+
 use super::{Request, RequestBuilderPerform};
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
@@ -17,6 +32,7 @@ pub struct FileFlows {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

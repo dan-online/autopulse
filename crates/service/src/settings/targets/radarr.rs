@@ -1,3 +1,19 @@
+//! Radarr - Radarr target
+//!
+//! This target is used to refresh/rescan a movie in Radarr
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   radarr:
+//!     type: radarr
+//!     url: http://localhost:7878
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Radarr`] for all options
+
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use autopulse_database::models::ScanEvent;
@@ -18,6 +34,7 @@ pub struct Radarr {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

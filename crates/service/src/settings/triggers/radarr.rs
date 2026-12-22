@@ -1,3 +1,31 @@
+//! Radarr - Radarr trigger
+//!
+//! This trigger is used to process a file from Radarr
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_radarr:
+//!     type: radarr
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_radarr:
+//!     type: radarr
+//!     rewrite:
+//!       from: "/downloads/movies"
+//!       to: "/movies"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Radarr`] for all options
+
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
 use crate::settings::triggers::{ScanPath, TriggerRequest};
@@ -8,6 +36,7 @@ use serde::{Deserialize, Serialize};
 pub struct Radarr {
     /// Event-specific timers
     pub event_timers: Option<EventTimers>,
+    /// Options every trigger accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TriggerOptions,
 }

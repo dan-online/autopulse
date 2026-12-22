@@ -1,3 +1,31 @@
+//! Readarr - Readarr trigger
+//!
+//! This trigger is used to process a file from Readarr
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_readarr:
+//!     type: readarr
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_readarr:
+//!     type: readarr
+//!     rewrite:
+//!       from: "/downloads/books"
+//!       to: "/books"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Readarr`] for all options
+
 use crate::settings::options::TriggerOptions;
 use crate::settings::timer::EventTimers;
 use crate::settings::triggers::{ScanPath, TriggerRequest};
@@ -7,6 +35,7 @@ use serde::{Deserialize, Serialize};
 pub struct Readarr {
     /// Event-specific timers
     pub event_timers: Option<EventTimers>,
+    /// Options every trigger accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TriggerOptions,
 }

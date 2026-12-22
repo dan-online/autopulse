@@ -1,3 +1,19 @@
+//! Tdarr - Tdarr target
+//!
+//! This target is used to process a file in Tdarr
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   tdarr:
+//!     type: tdarr
+//!     url: http://localhost:8265
+//!     db_id: "<LIBRARY_ID>"
+//! ```
+//!
+//! See [`Tdarr`] for all options
+
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use autopulse_database::models::ScanEvent;
@@ -15,6 +31,7 @@ pub struct Tdarr {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

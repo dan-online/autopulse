@@ -1,9 +1,77 @@
+//! Tdarr - Tdarr trigger
+//!
+//! Processes JSON notifications with `path`, `original_path`, and/or `dir`.
+//! Also accepts `?path=` (with an optional `hash`) or `?dir=` query parameters.
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_tdarr:
+//!     type: tdarr
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_tdarr:
+//!     type: tdarr
+//!     rewrite:
+//!       from: "^/tdarr-media"
+//!       to: "/media"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! # Flows (recommended)
+//!
+//! After **Replace Original File**, add a **Send Web Request** node:
+//!
+//! - Method: `post`
+//! - URL: `http://<autopulse-host>:2875/triggers/my_tdarr`
+//! - Headers: `Content-Type: application/json`, `Authorization: Basic <base64 user:pass>`
+//!   using autopulse's auth credentials.
+//!
+//! Body:
+//!
+//! ```json
+//! {"path": "{{{args.inputFileObj._id}}}", "original_path": "{{{args.originalLibraryFile._id}}}"}
+//! ```
+//!
+//! Set **Output 2 Status Codes** (e.g. `400-599`) and **Output 2 On Network Error**,
+//! and route that output so notification failures do not fail the transcode job.
+//! Prefer the body over query templating: Tdarr does not URL-encode template values.
+//! Paths containing `"` or Windows backslashes still need proper JSON escaping.
+//!
+//! # Classic plugin: Trigger Plex_Autoscan (TD01)
+//!
+//! TD01 always calls `/triggers/manual?dir=<parent dir>/`. Replace the default manual
+//! trigger with:
+//!
+//! ```yml
+//! triggers:
+//!   manual:
+//!     type: tdarr
+//! ```
+//!
+//! Set the plugin's address/port to autopulse (default `2875`) and username/password
+//! to autopulse's auth credentials; its defaults `Batman` / `SecretPassword` are sent
+//! unless changed.
+//!
+//! If autopulse also has a Tdarr target, set `excludes: [<your tdarr target>]` using
+//! its configured target name to prevent re-queue loops.
+//!
+//! See [`Tdarr`] for all options and [`TdarrRequest`] for the JSON body
+
 use crate::settings::options::TriggerOptions;
 use crate::settings::triggers::{ScanPath, TriggerRequest};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Tdarr {
+    /// Options every trigger accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TriggerOptions,
 }

@@ -1,3 +1,19 @@
+//! Audiobookshelf - Audiobookshelf target
+//!
+//! This target is used to send a file to the Audiobookshelf watcher
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   audiobookshelf:
+//!     type: audiobookshelf
+//!     url: http://localhost:13378
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Audiobookshelf`] for all options
+
 use super::{Request, RequestBuilderPerform};
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
@@ -11,11 +27,12 @@ use tracing::{debug, error};
 pub struct Audiobookshelf {
     /// URL to the audiobookshelf instance
     pub url: String,
-    /// API token for Audiobookshelf Server (see https://www.audiobookshelf.org/guides/api-keys)
+    /// API token for Audiobookshelf Server (see <https://www.audiobookshelf.org/guides/api-keys>)
     pub token: String,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

@@ -1,3 +1,19 @@
+//! Sonarr - Sonarr target
+//!
+//! This target is used to refresh/rescan a series in Sonarr
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   sonarr:
+//!     type: sonarr
+//!     url: http://localhost:8989
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Sonarr`] for all options
+
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use autopulse_database::models::ScanEvent;
@@ -18,6 +34,7 @@ pub struct Sonarr {
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

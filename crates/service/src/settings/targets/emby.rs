@@ -1,3 +1,42 @@
+//! Emby - Emby/Jellyfin/Silo target
+//!
+//! This target is used to refresh/scan a file in Emby/Jellyfin, or scan a file in Silo
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   my_jellyfin:
+//!     type: jellyfin
+//!     url: http://localhost:8096
+//!     token: "<API_KEY>"
+//!     # refresh_metadata: false # To disable metadata refresh
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_emby:
+//!     type: emby
+//!     url: http://localhost:8096
+//!     token: "<API_KEY>"
+//!     # refresh_metadata: false # To disable metadata refresh
+//!     # metadata_refresh_mode: "validation_only" # To change metadata refresh mode
+//!     # replace_all_metadata: false # To only fill in missing metadata and images on refresh
+//! ```
+//!
+//! or
+//! ```yml
+//! targets:
+//!   my_silo:
+//!     type: silo
+//!     url: http://localhost:8096 # Silo's Jellyfin-compatible port, not its web port
+//!     token: "sa_<ADMIN_API_KEY>"
+//! ```
+//!
+//! Silo has no item refresh endpoint, so it always scans and ignores the metadata options.
+//!
+//! See [`Emby`] for all options
+
 use super::{Request, RequestBuilderPerform};
 use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
@@ -55,6 +94,7 @@ pub struct Emby {
     /// How library locations are compared to incoming paths. Default `case_sensitive`.
     #[serde(default)]
     pub path_match: PathMatch,
+    /// Options every target accepts, set next to the ones above
     #[serde(flatten)]
     pub options: TargetOptions,
 }

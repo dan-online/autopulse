@@ -46,7 +46,7 @@ macro_rules! text_status {
     };
 }
 
-/// The status of a scan event being proccessed by [Targets](crate::service::targets).
+/// The status of a scan event being processed by [Targets](/autopulse_service/settings/targets/index.html).
 #[derive(
     Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
 )]
@@ -73,7 +73,7 @@ text_status!(ProcessStatus {
 
 /// Whether a file was found or not.
 ///
-/// Note: only used if [`opts.check_path`](autopulse_service::settings::opts::Opts::check_path) is set.
+/// Note: only used if [`opts.check_path`](/autopulse_service/settings/opts/struct.Opts.html#structfield.check_path) is set.
 #[derive(
     Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, AsExpression, FromSqlRow,
 )]
@@ -93,13 +93,13 @@ text_status!(FoundStatus {
 
 /// Represents a scan event.
 ///
-/// A scan event is created when a file is added by [Triggers](crate::service::triggers).
+/// A scan event is created when a file is added by [Triggers](/autopulse_service/settings/triggers/index.html).
 #[derive(Queryable, Selectable, Serialize, Clone, Debug, Identifiable, Hash, Eq, PartialEq)]
 #[diesel(table_name = crate::schema::scan_events)]
 #[cfg_attr(feature = "postgres", diesel(check_for_backend(diesel::pg::Pg)))]
 #[cfg_attr(feature = "sqlite", diesel(check_for_backend(diesel::sqlite::Sqlite)))]
 pub struct ScanEvent {
-    /// The [uuid](crate::utils::generate_uuid::generate_uuid) of the scan event.
+    /// The [uuid](autopulse_utils::generate_uuid) of the scan event.
     pub id: String,
 
     /// The name of the Trigger that created the scan event.
