@@ -83,14 +83,15 @@ async fn dedupe_never_shortens_can_process_time() {
 async fn dedupe_does_not_regress_found_status() {
     let m = fresh_manager("dedupe-found");
     let mut found = new_event("sonarr", "/media/c.mkv", 30);
-    found.found_status = FoundStatus::Found.into();
+    found.found_status = FoundStatus::Found;
     let inserted = m.add_event(&found).await.unwrap();
-    assert_eq!(inserted.found_status, "found");
+    assert_eq!(inserted.found_status, FoundStatus::Found);
 
     let notfound = new_event("notify", "/media/c.mkv", 30);
     let after = m.add_event(&notfound).await.unwrap();
     assert_eq!(
-        after.found_status, "found",
+        after.found_status,
+        FoundStatus::Found,
         "must not downgrade found→not_found on coalesce"
     );
 }
@@ -207,7 +208,7 @@ async fn retry_event_coalesces_with_new_arrival() {
     use autopulse_database::diesel::{self, ExpressionMethods, QueryDsl, RunQueryDsl};
     use autopulse_database::schema::scan_events::dsl::{process_status, scan_events};
     diesel::update(scan_events.find(&inserted.id))
-        .set(process_status.eq::<String>(ProcessStatus::Retry.into()))
+        .set(process_status.eq(ProcessStatus::Retry))
         .execute(&mut get_conn(&m.pool).unwrap())
         .unwrap();
 
@@ -234,7 +235,7 @@ async fn completed_event_does_not_coalesce_with_new_event() {
     use autopulse_database::diesel::{self, ExpressionMethods, QueryDsl, RunQueryDsl};
     use autopulse_database::schema::scan_events::dsl::{process_status, scan_events};
     diesel::update(scan_events.find(&inserted.id))
-        .set(process_status.eq::<String>(ProcessStatus::Complete.into()))
+        .set(process_status.eq(ProcessStatus::Complete))
         .execute(&mut get_conn(&m.pool).unwrap())
         .unwrap();
 
@@ -257,7 +258,7 @@ async fn failed_event_does_not_coalesce_with_new_event() {
     use autopulse_database::diesel::{self, ExpressionMethods, QueryDsl, RunQueryDsl};
     use autopulse_database::schema::scan_events::dsl::{process_status, scan_events};
     diesel::update(scan_events.find(&inserted.id))
-        .set(process_status.eq::<String>(ProcessStatus::Failed.into()))
+        .set(process_status.eq(ProcessStatus::Failed))
         .execute(&mut get_conn(&m.pool).unwrap())
         .unwrap();
 

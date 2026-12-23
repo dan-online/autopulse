@@ -1,5 +1,6 @@
 #![cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::{settings::triggers::lidarr::LidarrRequest, settings::triggers::TriggerRequest};
 
     #[test]
@@ -35,22 +36,18 @@ mod tests {
             assert_eq!(
                 lidarr_request.paths(),
                 vec![
-                    (
-                        "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string()
                     ),
-                    (
+                    ScanPath::existing(
                         "/Music/blink‐182/California (2016)/CD 01/02 - Bored to Death.mp3"
-                            .to_string(),
-                        true
+                            .to_string()
                     ),
-                    (
-                        "/Music/blink‐182/California (2016)/CD 02/01 - Parking Lot.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 02/01 - Parking Lot.mp3".to_string()
                     ),
-                    (
-                        "/Music/blink‐182/California (2016)/CD 02/02 - Misery.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 02/02 - Misery.mp3".to_string()
                     ),
                 ]
             );
@@ -81,9 +78,8 @@ mod tests {
         if let LidarrRequest::Retag { .. } = lidarr_request {
             assert_eq!(
                 lidarr_request.paths(),
-                vec![(
-                    "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string(),
-                    true
+                vec![ScanPath::existing(
+                    "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string()
                 )]
             );
         } else {
@@ -121,42 +117,34 @@ mod tests {
             assert_eq!(
                 lidarr_request.paths(),
                 vec![
-                    (
+                    ScanPath::removed(
                         "/Music/blink‐182/California (2016)/CD 01/01 - Cynical (Demo).mp3"
-                            .to_string(),
-                        false
+                            .to_string()
                     ),
-                    (
-                        "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 01/01 - Cynical.mp3".to_string()
                     ),
-                    (
+                    ScanPath::removed(
                         "/Music/blink‐182/California (2016)/CD 01/02 - Bored to Death (Demo).mp3"
-                            .to_string(),
-                        false
+                            .to_string()
                     ),
-                    (
+                    ScanPath::existing(
                         "/Music/blink‐182/California (2016)/CD 01/02 - Bored to Death.mp3"
-                            .to_string(),
-                        true
+                            .to_string()
                     ),
-                    (
+                    ScanPath::removed(
                         "/Music/blink‐182/California (2016)/CD 02/01 - Parking Lot (Demo).mp3"
-                            .to_string(),
-                        false
+                            .to_string()
                     ),
-                    (
-                        "/Music/blink‐182/California (2016)/CD 02/01 - Parking Lot.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 02/01 - Parking Lot.mp3".to_string()
                     ),
-                    (
+                    ScanPath::removed(
                         "/Music/blink‐182/California (2016)/CD 02/02 - Misery (Demo).mp3"
-                            .to_string(),
-                        false
+                            .to_string()
                     ),
-                    (
-                        "/Music/blink‐182/California (2016)/CD 02/02 - Misery.mp3".to_string(),
-                        true
+                    ScanPath::existing(
+                        "/Music/blink‐182/California (2016)/CD 02/02 - Misery.mp3".to_string()
                     ),
                 ]
             );
@@ -179,7 +167,7 @@ mod tests {
         if let LidarrRequest::ArtistDelete { .. } = lidarr_request {
             assert_eq!(
                 lidarr_request.paths(),
-                vec![("/Music/blink-182".to_string(), false)]
+                vec![ScanPath::removed("/Music/blink-182".to_string())]
             );
         } else {
             panic!("Unexpected variant");
@@ -200,7 +188,7 @@ mod tests {
         if let LidarrRequest::AlbumDelete { .. } = lidarr_request {
             assert_eq!(
                 lidarr_request.paths(),
-                vec![("/Music/blink-182".to_string(), false)]
+                vec![ScanPath::removed("/Music/blink-182".to_string())]
             );
         } else {
             panic!("Unexpected variant");

@@ -1,46 +1,44 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::{EventTimers, Timer};
-use crate::settings::triggers::{TriggerConfig, TriggerRequest};
+//! Radarr - Radarr trigger
+//!
+//! This trigger is used to process a file from Radarr
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_radarr:
+//!     type: radarr
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_radarr:
+//!     type: radarr
+//!     rewrite:
+//!       from: "/downloads/movies"
+//!       to: "/movies"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Radarr`] for all options
+
+use crate::settings::options::TriggerOptions;
+use crate::settings::timer::EventTimers;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use autopulse_utils::join_path;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Radarr {
-    /// Rewrite path
-    pub rewrite: Option<Rewrite>,
-    /// Timer settings
-    pub timer: Option<Timer>,
-    /// Targets to ignore
-    #[serde(default)]
-    pub excludes: Vec<String>,
-    /// Path filter matched against the rewritten file path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// Event-specific timers
     pub event_timers: Option<EventTimers>,
-}
-
-impl TriggerConfig for Radarr {
-    fn rewrite(&self) -> Option<&Rewrite> {
-        self.rewrite.as_ref()
-    }
-
-    fn timer(&self) -> Option<&Timer> {
-        self.timer.as_ref()
-    }
-
-    fn excludes(&self) -> &Vec<String> {
-        &self.excludes
-    }
-
-    fn filter(&self) -> &PathFilter {
-        &self.filter
-    }
-
-    fn event_timers(&self) -> Option<&EventTimers> {
-        self.event_timers.as_ref()
-    }
+    /// Options every trigger accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TriggerOptions,
 }
 
 #[derive(Deserialize, Clone)]
@@ -58,27 +56,25 @@ pub struct Movie {
 }
 
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum RadarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
     Download {
         movie_file: MovieFile,
         movie: Movie,
         #[serde(default)]
         deleted_files: Vec<MovieFile>,
     },
-    #[serde(rename = "MovieDelete")]
-    #[serde(rename_all = "camelCase")]
-    MovieDelete { movie: Movie },
-    #[serde(rename = "MovieFileDelete")]
-    #[serde(rename_all = "camelCase")]
-    MovieFileDelete { movie_file: MovieFile, movie: Movie },
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
-    Rename { movie: Movie },
-    #[serde(rename = "Test")]
+    MovieDelete {
+        movie: Movie,
+    },
+    MovieFileDelete {
+        movie_file: MovieFile,
+        movie: Movie,
+    },
+    Rename {
+        movie: Movie,
+    },
     Test,
     #[serde(other)]
     Other,
@@ -88,35 +84,33 @@ impl TriggerRequest for RadarrRequest {
     fn from_json(json: serde_json::Value) -> anyhow::Result<Self> {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::MovieFileDelete { movie, movie_file } => {
-                vec![(
-                    join_path(&movie.folder_path, &movie_file.relative_path),
-                    false,
-                )]
+                vec![ScanPath::removed(join_path(
+                    &movie.folder_path,
+                    &movie_file.relative_path,
+                ))]
             }
             Self::Rename { movie } => {
-                vec![(movie.folder_path.clone(), true)]
+                vec![ScanPath::existing(movie.folder_path.clone())]
             }
             Self::MovieDelete { movie } => {
-                vec![(movie.folder_path.clone(), false)]
+                vec![ScanPath::removed(movie.folder_path.clone())]
             }
             Self::Download {
                 movie,
                 movie_file,
                 deleted_files,
             } => {
-                let mut paths = vec![(
-                    join_path(&movie.folder_path, &movie_file.relative_path),
-                    true,
-                )];
-
-                for file in deleted_files {
-                    paths.push((join_path(&movie.folder_path, &file.relative_path), false));
-                }
-
-                paths
+                std::iter::once(ScanPath::existing(join_path(
+                    &movie.folder_path,
+                    &movie_file.relative_path,
+                )))
+                .chain(deleted_files.iter().map(|file| {
+                    ScanPath::removed(join_path(&movie.folder_path, &file.relative_path))
+                }))
+                .collect()
             }
             Self::Test | Self::Other => vec![],
         }

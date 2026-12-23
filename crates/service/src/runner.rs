@@ -15,13 +15,21 @@ use autopulse_database::{
 use autopulse_utils::sha256checksum;
 use autopulse_utils::sify;
 use std::path::PathBuf;
+use std::slice;
 use tracing::{debug, error, info, info_span, warn, Instrument};
 
-enum FileCheckResult {
-    NotFound,
-    Found,
-    HashMatch,
-    HashMismatch,
+/// Looks for the event's file, and compares its hash when the event came with one.
+fn check_file(ev: &ScanEvent) -> anyhow::Result<FoundStatus> {
+    let file_path = PathBuf::from(&ev.file_path);
+
+    if !file_path.exists() {
+        return Ok(FoundStatus::NotFound);
+    }
+
+    match &ev.file_hash {
+        Some(hash) if *hash != sha256checksum(&file_path)? => Ok(FoundStatus::HashMismatch),
+        _ => Ok(FoundStatus::Found),
+    }
 }
 
 pub(super) struct PulseRunner<'a> {
@@ -37,102 +45,73 @@ impl<'a> PulseRunner<'a> {
         }
     }
 
+    /// Tells the webhooks and the live event stream about one event.
+    async fn announce(&self, kind: EventType, ev: &ScanEvent) {
+        self.manager
+            .webhooks
+            .add_event(
+                kind.clone(),
+                Some(ev.event_source.clone()),
+                slice::from_ref(&ev.file_path),
+            )
+            .await;
+        self.manager.publish(kind, ev);
+    }
+
     async fn update_found_status(&self) -> anyhow::Result<()> {
         if !self.manager.settings.opts.check_path {
             return Ok(());
         }
 
-        let mut found_files: Vec<(String, String)> = vec![];
-        let mut mismatched_files: Vec<(String, String)> = vec![];
+        let mut found_files = vec![];
+        let mut mismatched_files = vec![];
 
         let evs = self
             .manager
             .database(|conn| {
                 Ok(scan_events
-                    .filter(found_status.ne::<String>(FoundStatus::Found.into()))
-                    .filter(process_status.eq::<String>(ProcessStatus::Pending.into()))
+                    .filter(found_status.ne(FoundStatus::Found))
+                    .filter(process_status.eq(ProcessStatus::Pending))
                     .select(ScanEvent::as_select())
                     .load(conn)?)
             })
             .await?;
 
         for ev in evs {
-            let file_path = PathBuf::from(&ev.file_path);
-
-            let expected_hash = ev.file_hash.clone();
-            let result: FileCheckResult =
-                tokio::task::spawn_blocking(move || -> anyhow::Result<FileCheckResult> {
-                    if !file_path.exists() {
-                        return Ok(FileCheckResult::NotFound);
-                    }
-                    match expected_hash {
-                        Some(hash) => {
-                            let file_hash = sha256checksum(&file_path)?;
-                            if hash == file_hash {
-                                Ok(FileCheckResult::HashMatch)
-                            } else {
-                                Ok(FileCheckResult::HashMismatch)
-                            }
-                        }
-                        None => Ok(FileCheckResult::Found),
-                    }
-                })
+            let checked = ev.clone();
+            let status = tokio::task::spawn_blocking(move || check_file(&checked))
                 .await
                 .map_err(|e| anyhow::anyhow!("file check task failed: {e}"))??;
 
-            let (status, bus_kind) = match result {
-                FileCheckResult::NotFound => {
-                    // Nothing transitioned; skip the write so we don't
-                    // churn `updated_at` (and UI ordering) every poll.
-                    continue;
-                }
-                FileCheckResult::Found | FileCheckResult::HashMatch => {
-                    // The outer query filters out rows already in Found,
-                    // so reaching this arm is always a real transition.
-                    (FoundStatus::Found, EventType::Found)
-                }
-                FileCheckResult::HashMismatch => {
-                    // Only persist on the *first* time we see a mismatch.
-                    // Re-polls of an already-mismatched row must not
-                    // clobber the original `found_at` or churn the row.
-                    if ev.found_status == FoundStatus::HashMismatch.to_string() {
-                        continue;
-                    }
-                    (FoundStatus::HashMismatch, EventType::HashMismatch)
-                }
-            };
+            // Only a transition is written: every poll sees the same missing or mismatched
+            // files, and must not clobber `found_at` or churn `updated_at` (and UI ordering).
+            if status == FoundStatus::NotFound || status == ev.found_status {
+                continue;
+            }
 
-            let status = status.to_string();
             let at = chrono::Utc::now().naive_utc();
             let Some(saved) = self
                 .manager
-                .database(move |conn| conn.update_found(&ev, &status, at))
+                .database(move |conn| conn.update_found(&ev, status, at))
                 .await?
             else {
                 continue;
             };
-            match bus_kind {
-                EventType::Found => {
-                    found_files.push((saved.file_path.clone(), saved.event_source.clone()))
-                }
-                EventType::HashMismatch => {
-                    mismatched_files.push((saved.file_path.clone(), saved.event_source.clone()))
-                }
-                _ => unreachable!(),
+
+            if status == FoundStatus::Found {
+                self.announce(EventType::Found, &saved).await;
+                found_files.push(saved);
+            } else {
+                self.announce(EventType::HashMismatch, &saved).await;
+                mismatched_files.push(saved);
             }
-            self.manager.publish(bus_kind, &saved);
         }
 
         if !found_files.is_empty() {
             info!("found {} new file{}", found_files.len(), sify(&found_files));
 
-            for (file, trigger) in found_files {
-                debug!("file '{file}' found from '{trigger}'");
-
-                self.manager
-                    .webhooks
-                    .add_event(EventType::Found, Some(trigger), &[file])
-                    .await;
+            for ev in &found_files {
+                debug!("file '{}' found from '{}'", ev.file_path, ev.event_source);
             }
         }
 
@@ -143,17 +122,11 @@ impl<'a> PulseRunner<'a> {
                 sify(&mismatched_files)
             );
 
-            for (file, trigger) in &mismatched_files {
-                debug!("file '{file}' hash mismatch from '{trigger}'");
-
-                self.manager
-                    .webhooks
-                    .add_event(
-                        EventType::HashMismatch,
-                        Some(trigger.clone()),
-                        std::slice::from_ref(file),
-                    )
-                    .await;
+            for ev in &mismatched_files {
+                debug!(
+                    "file '{}' hash mismatch from '{}'",
+                    ev.file_path, ev.event_source
+                );
             }
         }
 
@@ -165,17 +138,13 @@ impl<'a> PulseRunner<'a> {
         let queued = self
             .manager
             .database(move |conn| {
-                let base_query =
-                    scan_events
-                        .order(can_process.asc())
-                        .filter(process_status.eq_any([
-                            String::from(ProcessStatus::Pending),
-                            String::from(ProcessStatus::Retry),
-                        ]));
+                let base_query = scan_events
+                    .order(can_process.asc())
+                    .filter(process_status.eq_any(ProcessStatus::QUEUED));
 
                 let evs = if check_path {
                     base_query
-                        .filter(found_status.eq::<String>(FoundStatus::Found.into()))
+                        .filter(found_status.eq(FoundStatus::Found))
                         .select(ScanEvent::as_select())
                         .load(conn)?
                 } else {
@@ -196,84 +165,60 @@ impl<'a> PulseRunner<'a> {
             return Ok(());
         }
 
-        let (processed, retrying, failed) = self.process_events(&mut evs, &schedule).await?;
+        let saved = self.process_events(&mut evs, &schedule).await?;
 
-        if !processed.is_empty() {
-            info!(
-                "sent {} file{} to targets",
-                processed.len(),
-                sify(&processed)
-            );
+        for status in [
+            ProcessStatus::Complete,
+            ProcessStatus::Retry,
+            ProcessStatus::Failed,
+        ] {
+            let evs: Vec<_> = saved
+                .iter()
+                .filter(|ev| ev.process_status == status)
+                .collect();
 
-            for ev in &processed {
-                debug!(
-                    "processed file '{}' from '{}'",
-                    ev.file_path, ev.event_source
-                );
-
-                self.manager
-                    .webhooks
-                    .add_event(
-                        EventType::Processed,
-                        Some(ev.event_source.clone()),
-                        std::slice::from_ref(&ev.file_path),
-                    )
-                    .await;
-                self.manager.publish(EventType::Processed, ev);
+            if evs.is_empty() {
+                continue;
             }
-        }
 
-        if !retrying.is_empty() {
-            warn!("retrying {} file{}", retrying.len(), sify(&retrying));
+            let (count, s) = (evs.len(), sify(&evs));
+            let kind = match status {
+                ProcessStatus::Complete => {
+                    info!("sent {count} file{s} to targets");
+                    EventType::Processed
+                }
+                ProcessStatus::Retry => {
+                    warn!("retrying {count} file{s}");
+                    EventType::Retrying
+                }
+                ProcessStatus::Failed => {
+                    error!("failed to send {count} file{s} to targets");
+                    EventType::Failed
+                }
+                // Some targets are done and the rest are still waiting.
+                ProcessStatus::Pending => continue,
+            };
 
-            for ev in &retrying {
+            for ev in evs {
                 debug!(
-                    "retrying file '{}' from '{}'",
-                    ev.file_path, ev.event_source
+                    "{} file '{}' from '{}'",
+                    kind.key(),
+                    ev.file_path,
+                    ev.event_source
                 );
-
-                self.manager
-                    .webhooks
-                    .add_event(
-                        EventType::Retrying,
-                        Some(ev.event_source.clone()),
-                        std::slice::from_ref(&ev.file_path),
-                    )
-                    .await;
-                self.manager.publish(EventType::Retrying, ev);
-            }
-        }
-
-        if !failed.is_empty() {
-            error!(
-                "failed to send {} file{} to targets",
-                failed.len(),
-                sify(&failed)
-            );
-
-            for ev in &failed {
-                debug!("failed file '{}' from '{}'", ev.file_path, ev.event_source);
-
-                self.manager
-                    .webhooks
-                    .add_event(
-                        EventType::Failed,
-                        Some(ev.event_source.clone()),
-                        std::slice::from_ref(&ev.file_path),
-                    )
-                    .await;
-                self.manager.publish(EventType::Failed, ev);
+                self.announce(kind.clone(), ev).await;
             }
         }
 
         Ok(())
     }
 
+    /// Sends the events to their ready targets, and returns them as saved afterwards.
     async fn process_events(
         &self,
         evs: &mut [ScanEvent],
         schedule: &TargetSchedule<'_>,
-    ) -> anyhow::Result<(Vec<ScanEvent>, Vec<ScanEvent>, Vec<ScanEvent>)> {
+    ) -> anyhow::Result<Vec<ScanEvent>> {
         let previous = evs.to_vec();
         let mut failed_ids = vec![];
 
@@ -316,9 +261,7 @@ impl<'a> PulseRunner<'a> {
             }
         }
 
-        let mut succeeded = vec![];
-        let mut retrying = vec![];
-        let mut failed = vec![];
+        let mut saved = vec![];
 
         for (ev, previous) in evs.iter_mut().zip(previous) {
             ev.updated_at = chrono::Utc::now().naive_utc();
@@ -339,37 +282,27 @@ impl<'a> PulseRunner<'a> {
                     Some(waiting_until.map_or(backoff, |due| due.min(backoff)))
                 };
                 ev.process_status = if ev.next_retry_at.is_some() {
-                    ProcessStatus::Retry.into()
+                    ProcessStatus::Retry
                 } else {
-                    ProcessStatus::Failed.into()
+                    ProcessStatus::Failed
                 };
             } else if waiting_until.is_some() {
-                ev.process_status = ProcessStatus::Pending.into();
+                ev.process_status = ProcessStatus::Pending;
                 ev.next_retry_at = None;
             } else {
-                ev.process_status = ProcessStatus::Complete.into();
+                ev.process_status = ProcessStatus::Complete;
                 ev.next_retry_at = None;
                 ev.processed_at = Some(chrono::Utc::now().naive_utc());
             }
             let updated = ev.clone();
-            let Some(saved) = self
-                .manager
-                .database(move |conn| conn.update_process(&previous, &updated))
-                .await?
-            else {
-                continue;
-            };
-            match saved.process_status.as_str() {
-                "complete" => succeeded.push(saved),
-                "retry" => retrying.push(saved),
-                "failed" => failed.push(saved),
-                // Some targets are done and the rest are still waiting.
-                "pending" => {}
-                _ => unreachable!(),
-            }
+            saved.extend(
+                self.manager
+                    .database(move |conn| conn.update_process(&previous, &updated))
+                    .await?,
+            );
         }
 
-        Ok((succeeded, retrying, failed))
+        Ok(saved)
     }
 
     async fn cleanup(&self) -> anyhow::Result<()> {
@@ -382,18 +315,15 @@ impl<'a> PulseRunner<'a> {
                 let delete_old_events = diesel::delete(
                     scan_events
                         .filter(
-                            (found_status.eq::<String>(FoundStatus::NotFound.into()))
+                            (found_status.eq(FoundStatus::NotFound))
                                 // Without path checks, a queued event is waiting for a
                                 // target, not for its file.
                                 .and(
                                     process_status
-                                        .ne_all([
-                                            String::from(ProcessStatus::Pending),
-                                            String::from(ProcessStatus::Retry),
-                                        ])
+                                        .ne_all(ProcessStatus::QUEUED)
                                         .or(check_path.into_sql::<diesel::sql_types::Bool>()),
                                 )
-                                .or(process_status.eq::<String>(ProcessStatus::Failed.into())),
+                                .or(process_status.eq(ProcessStatus::Failed)),
                         )
                         .filter(created_at.lt(time_before_cleanup)),
                 );

@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::settings::triggers::{tdarr::TdarrRequest, Trigger, TriggerRequest};
     use serde_json::json;
 
@@ -8,7 +9,7 @@ mod tests {
         let request = TdarrRequest::from_json(json!({ "path": "/media/movie.mp4" })).unwrap();
         assert_eq!(
             request.paths(),
-            vec![("/media/movie.mp4".to_string(), true)]
+            vec![ScanPath::existing("/media/movie.mp4".to_string())]
         );
     }
 
@@ -22,8 +23,8 @@ mod tests {
         assert_eq!(
             request.paths(),
             vec![
-                ("/media/movie.mp4".to_string(), true),
-                ("/media/movie.mkv".to_string(), false)
+                ScanPath::existing("/media/movie.mp4".to_string()),
+                ScanPath::removed("/media/movie.mkv".to_string())
             ]
         );
     }
@@ -37,7 +38,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             request.paths(),
-            vec![("/media/movie.mkv".to_string(), true)]
+            vec![ScanPath::existing("/media/movie.mkv".to_string())]
         );
     }
 
@@ -46,7 +47,7 @@ mod tests {
         let request = TdarrRequest::from_json(json!({ "dir": "/media/Show/Season 1/" })).unwrap();
         assert_eq!(
             request.paths(),
-            vec![("/media/Show/Season 1/".to_string(), true)]
+            vec![ScanPath::existing("/media/Show/Season 1/".to_string())]
         );
     }
 
@@ -72,7 +73,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             request.paths(),
-            vec![(" /media/movie.mkv ".to_string(), false)]
+            vec![ScanPath::removed(" /media/movie.mkv ".to_string())]
         );
     }
 
@@ -89,9 +90,9 @@ mod tests {
         assert_eq!(
             request.paths(),
             vec![
-                ("/media/movie.mp4".to_string(), true),
-                ("/media/movie.mkv".to_string(), false),
-                ("/media/".to_string(), true)
+                ScanPath::existing("/media/movie.mp4".to_string()),
+                ScanPath::removed("/media/movie.mkv".to_string()),
+                ScanPath::existing("/media/".to_string())
             ]
         );
     }
@@ -106,7 +107,7 @@ mod tests {
                 .unwrap(),
             (
                 "unknown".to_string(),
-                vec![("/media/movie.mp4".to_string(), true)]
+                vec![ScanPath::existing("/media/movie.mp4".to_string())]
             )
         );
     }

@@ -12,8 +12,8 @@ pub fn retry_hx_headers() -> String {
 }
 
 pub fn event_row(base: &str, ev: &ScanEvent) -> Html {
-    let status: ProcessStatus = ev.process_status.parse().unwrap_or(ProcessStatus::Pending);
-    let status_str: &'static str = status.into();
+    let status = ev.process_status;
+    let status_str = status.as_str();
 
     html! {
         // `click[!event.target.closest('a,button')]` suppresses the row GET
@@ -57,28 +57,32 @@ pub fn event_rows(base: &str, events: &[ScanEvent]) -> Html {
     html! { @for ev in events { (event_row(base, ev)) } }
 }
 
+/// The `?status=…&search=…` part of an events URL, empty without filters.
+pub fn filter_query(status: Option<ProcessStatus>, search: Option<&str>) -> String {
+    let status = status.map(ProcessStatus::as_str);
+    let search = search
+        .filter(|s| !s.is_empty())
+        .map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC));
+    match (status, search) {
+        (Some(v), Some(q)) => format!("?status={v}&search={q}"),
+        (Some(v), None) => format!("?status={v}"),
+        (None, Some(q)) => format!("?search={q}"),
+        (None, None) => String::new(),
+    }
+}
+
 /// Uses `beforeend` into tbody, not `outerHTML` on the row: swapping a
 /// bare `<tr>` via `outerHTML` dissolves the parent `<tbody>`, breaking
 /// the `#events-body` SSE/filter target.
-pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_page: u64) -> Html {
-    // Encode `status` too: an attacker-crafted `?status=%26page%3D999` would
-    // otherwise corrupt the infinite-scroll URL.
-    let query = match (status, search.filter(|s| !s.is_empty())) {
-        (Some(s), Some(q)) => format!(
-            "?status={}&search={}&page={next_page}",
-            utf8_percent_encode(s, NON_ALPHANUMERIC),
-            utf8_percent_encode(q, NON_ALPHANUMERIC)
-        ),
-        (Some(s), None) => format!(
-            "?status={}&page={next_page}",
-            utf8_percent_encode(s, NON_ALPHANUMERIC)
-        ),
-        (None, Some(q)) => format!(
-            "?search={}&page={next_page}",
-            utf8_percent_encode(q, NON_ALPHANUMERIC)
-        ),
-        (None, None) => format!("?page={next_page}"),
-    };
+pub fn load_more(
+    base: &str,
+    status: Option<ProcessStatus>,
+    search: Option<&str>,
+    next_page: u64,
+) -> Html {
+    let filters = filter_query(status, search);
+    let separator = if filters.is_empty() { '?' } else { '&' };
+    let query = format!("{filters}{separator}page={next_page}");
     html! {
         tr.load-more
             hx-get={ (base) "/ui/events/rows" (query) }
@@ -95,7 +99,7 @@ pub fn load_more(base: &str, status: Option<&str>, search: Option<&str>, next_pa
 pub fn rows_page(
     base: &str,
     events: &[ScanEvent],
-    status: Option<&str>,
+    status: Option<ProcessStatus>,
     search: Option<&str>,
     page: u64,
     page_size: u8,

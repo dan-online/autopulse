@@ -1,7 +1,34 @@
+//! Autopulse - Autopulse target
+//!
+//! This target is used to process a file in another instance of Autopulse
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   autopulse:
+//!     type: autopulse
+//!     url: http://localhost:2875
+//!     auth:
+//!       username: "admin"
+//!       password: "password"
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   autopulse:
+//!     type: autopulse
+//!     url: http://localhost:2875
+//!     auth:
+//!       username: "admin"
+//!       password: "password"
+//!     trigger: "other"
+//! ```
+//!
+//! See [`Autopulse`] for all options
+
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::Timer;
+use crate::settings::options::TargetOptions;
 use crate::settings::{auth::Auth, targets::TargetProcess};
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::get_url;
@@ -17,16 +44,12 @@ pub struct Autopulse {
     pub auth: Auth,
     /// Trigger to hit (must be type: manual) (default: manual)
     pub trigger: Option<String>,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 impl Autopulse {
@@ -37,10 +60,7 @@ impl Autopulse {
             headers.insert("Authorization", self.auth.to_auth_encoded().parse()?);
         }
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn scan(&self, ev: &ScanEvent) -> anyhow::Result<()> {
@@ -49,7 +69,7 @@ impl Autopulse {
         let mut url = get_url(&self.url)?.join(&format!("triggers/{trigger}"))?;
 
         url.query_pairs_mut()
-            .append_pair("path", &ev.get_path(&self.rewrite));
+            .append_pair("path", &ev.get_path(&self.options.rewrite));
 
         if let Some(hash) = &ev.file_hash {
             url.query_pairs_mut().append_pair("hash", hash);
@@ -67,7 +87,7 @@ impl TargetProcess for Autopulse {
             match self.scan(ev).await {
                 Ok(()) => {
                     succeeded.push(ev.id.clone());
-                    debug!("file scanned: {}", ev.get_path(&self.rewrite));
+                    debug!("file scanned: {}", ev.get_path(&self.options.rewrite));
                 }
                 Err(e) => {
                     error!("error scanning file: {}", e);

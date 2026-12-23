@@ -125,7 +125,7 @@ impl<'a> TargetSchedule<'a> {
             Some(folder) => self.latest_admission[&folder],
             None => self.admitted_at(ev),
         };
-        start + wait(target.timer()).max(wait(target.debounce()))
+        start + wait(target.options().timer.as_ref()).max(wait(target.debounce()))
     }
 
     fn ready_folders(&self, ev: &ScanEvent) -> Vec<TargetFolder<'a>> {

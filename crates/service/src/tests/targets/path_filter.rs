@@ -10,8 +10,8 @@ fn event(path: &str) -> ScanEvent {
         event_timestamp: now,
         file_path: path.to_string(),
         file_hash: None,
-        process_status: ProcessStatus::Pending.into(),
-        found_status: FoundStatus::Found.into(),
+        process_status: ProcessStatus::Pending,
+        found_status: FoundStatus::Found,
         failed_times: 0,
         next_retry_at: None,
         targets_hit: String::new(),
@@ -107,7 +107,7 @@ fn invalid_target_include_regex_is_rejected() {
 
     assert!(res.is_err());
     let msg = res.err().unwrap().to_string();
-    assert!(msg.contains("invalid filter.include regex"));
+    assert!(msg.contains("invalid regex `[unclosed`"));
 }
 
 #[test]
@@ -121,5 +121,5 @@ fn invalid_target_exclude_regex_is_rejected() {
 
     assert!(res.is_err());
     let msg = res.err().unwrap().to_string();
-    assert!(msg.contains("invalid filter.exclude regex"));
+    assert!(msg.contains("invalid regex `[unclosed`"));
 }

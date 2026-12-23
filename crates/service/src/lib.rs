@@ -1,3 +1,5 @@
+/// The order events are listed in
+pub mod event_sort;
 #[doc(hidden)]
 pub mod manager;
 #[doc(hidden)]

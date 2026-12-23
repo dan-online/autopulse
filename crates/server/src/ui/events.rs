@@ -4,21 +4,24 @@ use actix_web::{
     web::{Data, Path, Query},
     HttpRequest, Result,
 };
-use autopulse_service::manager::PulseManager;
+use autopulse_database::models::ProcessStatus;
+use autopulse_service::{event_sort::EventSort, manager::PulseManager};
 use maud::{html, Html};
-use serde::Deserialize;
+use serde::{de::IntoDeserializer, Deserialize, Deserializer};
 
 use crate::ui::{
     auth::{ctx, SessionUser},
     csrf::{self, CsrfToken},
-    events_view, layout,
+    events_view::{self, filter_query},
+    layout,
 };
 
 const PAGE_SIZE: u8 = 25;
 
 #[derive(Deserialize)]
 pub struct EventsQuery {
-    pub status: Option<String>,
+    #[serde(default, deserialize_with = "status_filter")]
+    pub status: Option<ProcessStatus>,
     pub search: Option<String>,
     #[serde(default = "default_page")]
     pub page: u64,
@@ -27,10 +30,23 @@ fn default_page() -> u64 {
     1
 }
 
+/// Reads the status filter, which the page's hidden input sends empty when there is none.
+pub fn status_filter<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ProcessStatus>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+
+    if text.is_empty() {
+        return Ok(None);
+    }
+
+    ProcessStatus::deserialize(text.into_deserializer()).map(Some)
+}
+
 /// `outerHTML` swap target for filter and search. Search input is
 /// `hx-preserve`d so focus survives swaps.
 async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html> {
-    let status = q.status.as_deref().filter(|s| !s.is_empty());
+    let status = q.status;
     let search = q.search.as_deref().filter(|s| !s.is_empty());
     // Normalize once so the rows fragment and the load-more URL agree on
     // which page rendered (otherwise ?page=0 duplicates the first page).
@@ -40,14 +56,14 @@ async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html>
         .get_events(
             PAGE_SIZE,
             page,
-            None,
-            status.map(String::from),
+            EventSort::default(),
+            status,
             search.map(String::from),
         )
         .await
         .map_err(ErrorInternalServerError)?;
     let total = manager
-        .count_events(status.map(String::from), search.map(String::from))
+        .count_events(status, search.map(String::from))
         .await
         .map_err(ErrorInternalServerError)?;
 
@@ -68,12 +84,12 @@ async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html>
         {
             // Status carrier for search's `hx-include` (composes status + search).
             input #events-status type="hidden" name="status"
-                value=(status.unwrap_or(""));
+                value=(status.map_or("", ProcessStatus::as_str));
 
             header.page-head {
                 h1.page-title { "Scan events" }
                 span.page-meta {
-                    (status.unwrap_or("all")) " · "
+                    (status.map_or("all", ProcessStatus::as_str)) " · "
                     span data-num=(total) { (total) }
                 }
             }
@@ -130,57 +146,40 @@ async fn events_section(manager: &PulseManager, q: &EventsQuery) -> Result<Html>
     })
 }
 
-fn filter_query(status: Option<&str>, search: Option<&str>) -> String {
-    // Encode `status` too: it's normally an enum, but `?status=%26evil%3D1`
-    // would otherwise inject query params into every link on the page.
-    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-    let search = search.filter(|s| !s.is_empty());
-    match (status, search) {
-        (Some(v), Some(q)) => format!(
-            "?status={}&search={}",
-            utf8_percent_encode(v, NON_ALPHANUMERIC),
-            utf8_percent_encode(q, NON_ALPHANUMERIC)
-        ),
-        (Some(v), None) => format!("?status={}", utf8_percent_encode(v, NON_ALPHANUMERIC)),
-        (None, Some(q)) => format!("?search={}", utf8_percent_encode(q, NON_ALPHANUMERIC)),
-        (None, None) => String::new(),
-    }
-}
-
 fn stats_cards(
     base: &str,
     stats: &autopulse_service::manager::Stats,
-    status: Option<&str>,
+    status: Option<ProcessStatus>,
     search: Option<&str>,
 ) -> Html {
-    let cards: [(_, i64, _, icondata::Icon, Option<&str>); 5] = [
+    let cards: [(_, i64, _, icondata::Icon, Option<ProcessStatus>); 5] = [
         (
             "Pending",
             stats.pending,
             "Waiting in queue",
             icondata::LuLayers,
-            Some("pending"),
+            Some(ProcessStatus::Pending),
         ),
         (
             "Retrying",
             stats.retrying,
             "Failed 1/+ processors",
             icondata::LuRefreshCw,
-            Some("retry"),
+            Some(ProcessStatus::Retry),
         ),
         (
             "Processed",
             stats.processed,
             "Sent to processors",
             icondata::LuPackageCheck,
-            Some("complete"),
+            Some(ProcessStatus::Complete),
         ),
         (
             "Failed",
             stats.failed,
             "Failed to process",
             icondata::LuCircleAlert,
-            Some("failed"),
+            Some(ProcessStatus::Failed),
         ),
         (
             "Total",
@@ -243,7 +242,7 @@ pub async fn events_stats(
     q: Query<EventsQuery>,
     _user: SessionUser,
 ) -> Result<Html> {
-    let status = q.status.as_deref().filter(|s| !s.is_empty());
+    let status = q.status;
     let search = q.search.as_deref().filter(|s| !s.is_empty());
     let base = manager.settings.app.base_path.as_str();
     let stats = manager
@@ -272,15 +271,15 @@ pub async fn events_rows(
             events_section(&manager, &q).await?,
         ));
     }
-    let status = q.status.as_deref().filter(|s| !s.is_empty());
+    let status = q.status;
     let search = q.search.as_deref().filter(|s| !s.is_empty());
     let page = q.page.max(1);
     let events = manager
         .get_events(
             PAGE_SIZE,
             page,
-            None,
-            status.map(String::from),
+            EventSort::default(),
+            status,
             search.map(String::from),
         )
         .await

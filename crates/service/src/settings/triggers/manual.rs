@@ -1,39 +1,43 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::Timer;
-use crate::settings::triggers::TriggerConfig;
+//! Manual - Manual trigger
+//!
+//! This trigger is used to manually process a file. Often used when implementing a custom trigger
+//!
+//! Note: A default route of `/triggers/manual` is provided
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_manual:
+//!     type: manual
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_manual:
+//!     type: manual
+//!     rewrite:
+//!       from: "/downloads/stuff"
+//!       to: "/stuff"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Manual`] for all options
+//! and
+//! [`ManualQueryParams`] for query parameters
+
+use crate::settings::options::TriggerOptions;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Manual {
-    /// Rewrite path
-    pub rewrite: Option<Rewrite>,
-    /// Timer settings
-    pub timer: Option<Timer>,
-    /// Targets to ignore
-    #[serde(default)]
-    pub excludes: Vec<String>,
-    /// Path filter matched against the rewritten file path.
-    #[serde(default)]
-    pub filter: PathFilter,
-}
-
-impl TriggerConfig for Manual {
-    fn rewrite(&self) -> Option<&Rewrite> {
-        self.rewrite.as_ref()
-    }
-
-    fn timer(&self) -> Option<&Timer> {
-        self.timer.as_ref()
-    }
-
-    fn excludes(&self) -> &Vec<String> {
-        &self.excludes
-    }
-
-    fn filter(&self) -> &PathFilter {
-        &self.filter
-    }
+    /// Options every trigger accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TriggerOptions,
 }
 
 /// Manual trigger query parameters

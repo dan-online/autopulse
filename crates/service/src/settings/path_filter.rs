@@ -1,87 +1,20 @@
-use autopulse_utils::regex::Regex;
-use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+use autopulse_utils::Pattern;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PathFilter {
     /// Path regex patterns to include. Empty includes all paths unless excluded.
-    #[serde(default)]
-    pub include: IncludePaths,
+    pub include: Vec<Pattern>,
     /// Path regex patterns to exclude. Excludes win over includes.
-    #[serde(default)]
-    pub exclude: ExcludePaths,
+    pub exclude: Vec<Pattern>,
 }
 
 impl PathFilter {
     pub fn allows(&self, path: &str) -> bool {
-        (self.include.is_empty() || self.include.matches(path)) && !self.exclude.matches(path)
-    }
-}
+        let matches = |patterns: &[Pattern]| patterns.iter().any(|p| p.is_match(path));
 
-#[derive(Clone, Default)]
-pub struct IncludePaths {
-    patterns: Vec<Regex>,
-    sources: Vec<String>,
-}
-
-impl IncludePaths {
-    pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty()
-    }
-
-    pub fn matches(&self, path: &str) -> bool {
-        self.patterns.iter().any(|r| r.is_match(path))
-    }
-}
-
-impl<'de> Deserialize<'de> for IncludePaths {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let sources: Vec<String> = Vec::<String>::deserialize(d)?;
-        let mut patterns = Vec::with_capacity(sources.len());
-        for s in &sources {
-            let r = Regex::new(s).map_err(|e| {
-                D::Error::custom(format!("invalid filter.include regex `{s}`: {e}"))
-            })?;
-            patterns.push(r);
-        }
-        Ok(Self { patterns, sources })
-    }
-}
-
-impl Serialize for IncludePaths {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.sources.serialize(s)
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct ExcludePaths {
-    patterns: Vec<Regex>,
-    sources: Vec<String>,
-}
-
-impl ExcludePaths {
-    pub fn matches(&self, path: &str) -> bool {
-        self.patterns.iter().any(|r| r.is_match(path))
-    }
-}
-
-impl<'de> Deserialize<'de> for ExcludePaths {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let sources: Vec<String> = Vec::<String>::deserialize(d)?;
-        let mut patterns = Vec::with_capacity(sources.len());
-        for s in &sources {
-            let r = Regex::new(s).map_err(|e| {
-                D::Error::custom(format!("invalid filter.exclude regex `{s}`: {e}"))
-            })?;
-            patterns.push(r);
-        }
-        Ok(Self { patterns, sources })
-    }
-}
-
-impl Serialize for ExcludePaths {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.sources.serialize(s)
+        (self.include.is_empty() || matches(&self.include)) && !matches(&self.exclude)
     }
 }
 
@@ -133,7 +66,7 @@ mod tests {
 
         assert!(res.is_err());
         let msg = format!("{}", res.err().unwrap());
-        assert!(msg.contains("invalid filter.include regex"));
+        assert!(msg.contains("invalid regex `[unclosed`"));
     }
 
     #[test]
@@ -144,6 +77,6 @@ mod tests {
 
         assert!(res.is_err());
         let msg = format!("{}", res.err().unwrap());
-        assert!(msg.contains("invalid filter.exclude regex"));
+        assert!(msg.contains("invalid regex `[unclosed`"));
     }
 }

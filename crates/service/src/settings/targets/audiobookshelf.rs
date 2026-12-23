@@ -1,10 +1,24 @@
+//! Audiobookshelf - Audiobookshelf target
+//!
+//! This target is used to send a file to the Audiobookshelf watcher
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   audiobookshelf:
+//!     type: audiobookshelf
+//!     url: http://localhost:13378
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Audiobookshelf`] for all options
+
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
-use autopulse_utils::get_url;
+use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error};
@@ -13,20 +27,14 @@ use tracing::{debug, error};
 pub struct Audiobookshelf {
     /// URL to the audiobookshelf instance
     pub url: String,
-    // /// Authentication credentials
-    // pub auth: Auth,
-    /// API token for Audiobookshelf Server (see https://www.audiobookshelf.org/guides/api-keys)
+    /// API token for Audiobookshelf Server (see <https://www.audiobookshelf.org/guides/api-keys>)
     pub token: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,36 +55,26 @@ pub struct LibrariesResponse {
     pub libraries: Vec<Library>,
 }
 
+fn matching_library_id<'a>(path: &str, libraries: &'a [Library]) -> Option<&'a str> {
+    let path = RuntimePath::new(path);
+    libraries
+        .iter()
+        .flat_map(|library| &library.folders)
+        .find(|folder| path.starts_with(RuntimePath::new(&folder.full_path)))
+        .map(|folder| folder.library_id.as_str())
+}
+
 impl Audiobookshelf {
-    async fn get_client(&self) -> anyhow::Result<reqwest::Client> {
+    fn get_client(&self) -> anyhow::Result<reqwest::Client> {
         let mut headers = header::HeaderMap::new();
 
         headers.insert("Authorization", format!("Bearer {}", self.token).parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
-    // async fn login(&self) -> anyhow::Result<String> {
-    //     let client = self.get_client(None).await?;
-    //     let url = get_url(&self.url)?.join("login")?;
-
-    //     let res = client
-    //         .post(url)
-    //         .header("Content-Type", "application/json")
-    //         .json(&self.auth)
-    //         .perform()
-    //         .await?;
-
-    //     let body: AudiobookshelfLoginResponse = res.json().await?;
-
-    //     Ok(body.user.token)
-    // }
-
-    async fn scan(&self, ev: &ScanEvent, library_id: String) -> anyhow::Result<()> {
-        let client = self.get_client().await?;
+    async fn scan(&self, ev: &ScanEvent, library_id: &str) -> anyhow::Result<()> {
+        let client = self.get_client()?;
         let url = get_url(&self.url)?.join("api/watcher/update")?;
 
         client
@@ -84,7 +82,7 @@ impl Audiobookshelf {
             .header("Content-Type", "application/json")
             .json(&serde_json::json!({
                 "libraryId": library_id,
-                "path": ev.get_path(&self.rewrite),
+                "path": ev.get_path(&self.options.rewrite),
                 // audiobookshelf will scan for the changes so del/rename *should* be handled
                 // https://github.com/mikiher/audiobookshelf/blob/master/server/Watcher.js#L268
                 "type": "add"
@@ -95,7 +93,7 @@ impl Audiobookshelf {
     }
 
     async fn get_libraries(&self) -> anyhow::Result<Vec<Library>> {
-        let client = self.get_client().await?;
+        let client = self.get_client()?;
 
         let url = get_url(&self.url)?.join("api/libraries")?;
 
@@ -104,23 +102,6 @@ impl Audiobookshelf {
         let body: LibrariesResponse = res.json().await?;
 
         Ok(body.libraries)
-    }
-
-    async fn choose_library(
-        &self,
-        ev: &ScanEvent,
-        libraries: &[Library],
-    ) -> anyhow::Result<Option<String>> {
-        for library in libraries {
-            for folder in library.folders.iter() {
-                if ev.get_path(&self.rewrite).starts_with(&folder.full_path) {
-                    debug!("found library: {}", folder.library_id);
-                    return Ok(Some(folder.library_id.clone()));
-                }
-            }
-        }
-
-        Ok(None)
     }
 }
 
@@ -136,23 +117,40 @@ impl TargetProcess for Audiobookshelf {
         }
 
         for ev in evs {
-            match self.choose_library(ev, &libraries).await {
-                Ok(Some(library_id)) => {
-                    if let Err(e) = self.scan(ev, library_id).await {
-                        error!("failed to scan audiobookshelf: {}", e);
-                    } else {
-                        succeeded.push(ev.id.clone());
-                    }
-                }
-                Ok(None) => {
-                    error!("no library found for {}", ev.get_path(&self.rewrite));
-                }
-                Err(e) => {
-                    error!("failed to choose library: {}", e);
-                }
+            let ev_path = ev.get_path(&self.options.rewrite);
+            let Some(library_id) = matching_library_id(&ev_path, &libraries) else {
+                error!("no library found for {ev_path}");
+                continue;
+            };
+            debug!("found library: {library_id}");
+
+            match self.scan(ev, library_id).await {
+                Ok(()) => succeeded.push(ev.id.clone()),
+                Err(e) => error!("failed to scan audiobookshelf: {e}"),
             }
         }
 
         Ok(succeeded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_folder_match_requires_a_component_boundary() {
+        let libraries = [Library {
+            folders: vec![LibraryFolder {
+                full_path: "/books".to_string(),
+                library_id: "books".to_string(),
+            }],
+        }];
+
+        assert_eq!(
+            matching_library_id("/books/Novel.m4b", &libraries),
+            Some("books")
+        );
+        assert_eq!(matching_library_id("/books2/Novel.m4b", &libraries), None);
     }
 }

@@ -1,4 +1,4 @@
-use crate::models::{NewScanEvent, ScanEvent};
+use crate::models::{FoundStatus, NewScanEvent, ProcessStatus, ScanEvent};
 use anyhow::Context;
 use autopulse_utils::sify;
 #[cfg(feature = "sqlite")]
@@ -199,7 +199,7 @@ impl AnyConnection {
     pub fn update_found(
         &mut self,
         previous: &ScanEvent,
-        status: &str,
+        status: FoundStatus,
         at: chrono::NaiveDateTime,
     ) -> anyhow::Result<Option<ScanEvent>> {
         use crate::schema::scan_events::dsl::*;
@@ -209,8 +209,8 @@ impl AnyConnection {
         let query = diesel::update(
             scan_events
                 .find(&previous.id)
-                .filter(process_status.eq("pending"))
-                .filter(found_status.eq(&previous.found_status))
+                .filter(process_status.eq(ProcessStatus::Pending))
+                .filter(found_status.eq(previous.found_status))
                 .filter(
                     file_hash.eq(&previous.file_hash).or(file_hash
                         .is_null()
@@ -245,8 +245,8 @@ impl AnyConnection {
         let query = diesel::update(
             scan_events
                 .find(&previous.id)
-                .filter(process_status.eq(&previous.process_status))
-                .filter(process_status.eq_any(["pending", "retry"]))
+                .filter(process_status.eq(previous.process_status))
+                .filter(process_status.eq_any(ProcessStatus::QUEUED))
                 .filter(failed_times.eq(previous.failed_times))
                 .filter(targets_hit.eq(&previous.targets_hit))
                 // A manual acceleration can race with selection as a retry
@@ -258,7 +258,7 @@ impl AnyConnection {
                 ),
         )
         .set((
-            process_status.eq(&updated.process_status),
+            process_status.eq(updated.process_status),
             failed_times.eq(updated.failed_times),
             next_retry_at.eq(updated.next_retry_at),
             targets_hit.eq(&updated.targets_hit),
@@ -313,7 +313,6 @@ fn upsert_pending_pg(
     ev: &NewScanEvent,
     now: chrono::NaiveDateTime,
 ) -> anyhow::Result<ScanEvent> {
-    use crate::models::ProcessStatus;
     use crate::schema::scan_events::dsl::{
         can_process, file_hash, file_path, process_status, updated_at,
     };
@@ -323,13 +322,10 @@ fn upsert_pending_pg(
 
     // Keep this predicate aligned with the partial index; Postgres checks that
     // match at runtime, and the smoke test covers it.
-    let pending: String = ProcessStatus::Pending.into();
-    let retry: String = ProcessStatus::Retry.into();
-
     diesel::insert_into(crate::schema::scan_events::table)
         .values(ev)
         .on_conflict(file_path)
-        .filter_target(process_status.eq_any([pending, retry]))
+        .filter_target(process_status.eq_any(ProcessStatus::QUEUED))
         .do_update()
         .set((
             updated_at.eq(now),
@@ -350,7 +346,6 @@ fn upsert_pending_sqlite(
     ev: &NewScanEvent,
     now: chrono::NaiveDateTime,
 ) -> anyhow::Result<ScanEvent> {
-    use crate::models::ProcessStatus;
     use crate::schema::scan_events::dsl::{
         can_process, file_hash, file_path, process_status, scan_events, updated_at,
     };
@@ -359,12 +354,9 @@ fn upsert_pending_sqlite(
 
     // Acquire the write lock before reading, including across independent pools.
     conn.immediate_transaction(|conn| {
-        let pending: String = ProcessStatus::Pending.into();
-        let retry: String = ProcessStatus::Retry.into();
-
         let existing: Option<ScanEvent> = scan_events
             .filter(file_path.eq(&ev.file_path))
-            .filter(process_status.eq_any([pending, retry]))
+            .filter(process_status.eq_any(ProcessStatus::QUEUED))
             .select(ScanEvent::as_select())
             .first::<ScanEvent>(conn)
             .optional()?;
@@ -511,11 +503,15 @@ mod tests {
         conn.upsert_pending(&later, chrono::Utc::now().naive_utc())
             .unwrap();
         let saved = conn
-            .update_found(&snapshot, "found", chrono::Utc::now().naive_utc())
+            .update_found(
+                &snapshot,
+                FoundStatus::Found,
+                chrono::Utc::now().naive_utc(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(saved.can_process, later.can_process);
-        assert_eq!(saved.found_status, "found");
+        assert_eq!(saved.found_status, FoundStatus::Found);
     }
 
     #[test]
@@ -530,7 +526,7 @@ mod tests {
         let event = conn.insert_and_return(&NewScanEvent::default()).unwrap();
         diesel::update(scan_events.find(&event.id))
             .set((
-                process_status.eq("retry"),
+                process_status.eq(ProcessStatus::Retry),
                 next_retry_at.eq(Some(event.created_at)),
             ))
             .execute(&mut conn)
@@ -540,10 +536,10 @@ mod tests {
             .first::<ScanEvent>(&mut conn)
             .unwrap();
         let previous = snapshot.clone();
-        snapshot.process_status = "failed".into();
+        snapshot.process_status = ProcessStatus::Failed;
         snapshot.next_retry_at = None;
         let saved = conn.update_process(&previous, &snapshot).unwrap().unwrap();
-        assert_eq!(saved.process_status, "failed");
+        assert_eq!(saved.process_status, ProcessStatus::Failed);
         assert_eq!(saved.next_retry_at, None);
     }
 
@@ -641,7 +637,6 @@ mod tests {
     #[test]
     #[cfg(feature = "sqlite")]
     fn dedupe_migration_merges_max_can_process_into_survivor() {
-        use crate::models::ProcessStatus;
         use crate::schema::scan_events::dsl::{file_path, process_status, scan_events};
         use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
         use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl};
@@ -709,11 +704,9 @@ mod tests {
 
         conn.migrate().unwrap();
 
-        let pending: String = ProcessStatus::Pending.into();
-        let retry: String = ProcessStatus::Retry.into();
         let rows = scan_events
             .filter(file_path.eq("/media/migrate.mkv"))
-            .filter(process_status.eq_any([pending, retry]))
+            .filter(process_status.eq_any(ProcessStatus::QUEUED))
             .load::<ScanEvent>(&mut conn)
             .unwrap();
 

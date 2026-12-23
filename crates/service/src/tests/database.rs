@@ -1,7 +1,7 @@
 use crate::manager::PulseManager;
 use autopulse_database::{
     diesel::{self, ExpressionMethods, QueryDsl, RunQueryDsl},
-    models::NewScanEvent,
+    models::{FoundStatus, NewScanEvent, ProcessStatus},
     schema::scan_events::dsl::*,
 };
 
@@ -17,16 +17,16 @@ async fn persistence_regressions(manager: PulseManager) {
     let saved = manager
         .database(move |conn| {
             let found = conn
-                .update_found(&initial, "found", initial.created_at)?
+                .update_found(&initial, FoundStatus::Found, initial.created_at)?
                 .unwrap();
             assert_eq!(found.can_process, later.can_process);
             let mut complete = initial.clone();
-            complete.process_status = "complete".into();
+            complete.process_status = ProcessStatus::Complete;
             complete.processed_at = Some(initial.created_at);
             complete.targets_hit = "plex".into();
             let saved = conn.update_process(&initial, &complete)?.unwrap();
             assert_eq!(saved.can_process, later.can_process);
-            assert_eq!(saved.found_status, "found");
+            assert_eq!(saved.found_status, FoundStatus::Found);
             assert!(conn.update_process(&initial, &complete)?.is_none());
             Ok(saved)
         })
@@ -34,7 +34,7 @@ async fn persistence_regressions(manager: PulseManager) {
         .unwrap();
 
     let retry = manager.reschedule_event(&saved.id).await.unwrap();
-    assert_eq!(retry.process_status, "retry");
+    assert_eq!(retry.process_status, ProcessStatus::Retry);
     assert_eq!(retry.processed_at, None);
     assert!(retry.targets_hit.is_empty());
     assert!(retry.next_retry_at.is_some());
@@ -55,7 +55,7 @@ async fn persistence_regressions(manager: PulseManager) {
     let failed = manager
         .database(move |conn| {
             let mut failed = retry.clone();
-            failed.process_status = "failed".into();
+            failed.process_status = ProcessStatus::Failed;
             failed.next_retry_at = None;
             Ok(conn
                 .update_process(&previous, &failed)?
@@ -64,7 +64,7 @@ async fn persistence_regressions(manager: PulseManager) {
         .await
         .unwrap();
     assert_eq!(failed.next_retry_at, None);
-    assert_eq!(failed.process_status, "failed");
+    assert_eq!(failed.process_status, ProcessStatus::Failed);
 
     for due_at in [
         None,
@@ -75,7 +75,7 @@ async fn persistence_regressions(manager: PulseManager) {
             .database(move |conn| {
                 Ok(diesel::update(scan_events.find(event_id))
                     .set((
-                        process_status.eq("retry"),
+                        process_status.eq(ProcessStatus::Retry),
                         next_retry_at.eq(due_at),
                         can_process
                             .eq(chrono::Utc::now().naive_utc() - chrono::Duration::seconds(60)),
@@ -91,7 +91,7 @@ async fn persistence_regressions(manager: PulseManager) {
         let completed = manager
             .database(move |conn| {
                 let mut completed = in_flight.clone();
-                completed.process_status = "complete".into();
+                completed.process_status = ProcessStatus::Complete;
                 completed.next_retry_at = None;
                 completed.targets_hit = "plex".into();
                 completed.processed_at = Some(chrono::Utc::now().naive_utc());
@@ -100,7 +100,7 @@ async fn persistence_regressions(manager: PulseManager) {
             .await
             .unwrap()
             .expect("manual retry must not discard an in-flight target result");
-        assert_eq!(completed.process_status, "complete");
+        assert_eq!(completed.process_status, ProcessStatus::Complete);
         assert_eq!(completed.targets_hit, "plex");
     }
 
@@ -119,7 +119,7 @@ async fn persistence_regressions(manager: PulseManager) {
             .unwrap()
             .unwrap()
             .process_status,
-        "pending"
+        ProcessStatus::Pending
     );
 
     manager
@@ -230,6 +230,8 @@ fn cancelled_database_work_keeps_its_slot_until_finished() {
 #[tokio::test]
 #[cfg(feature = "sqlite")]
 async fn pagination_breaks_ties_by_id_and_rejects_overflow() {
+    use crate::event_sort::EventSort;
+
     let manager = crate::tests::util::fresh_manager("pagination");
     manager
         .database(|conn| {
@@ -248,23 +250,26 @@ async fn pagination_breaks_ties_by_id_and_rejects_overflow() {
         .await
         .unwrap();
     for (sort, expected) in [
-        (None, ["c", "b", "a"]),
-        (Some("-created_at".to_string()), ["a", "b", "c"]),
+        (EventSort::default(), ["c", "b", "a"]),
+        (
+            "-created_at".to_string().try_into().unwrap(),
+            ["a", "b", "c"],
+        ),
     ] {
         for (page, expected_id) in expected.iter().enumerate() {
             let rows = manager
-                .get_events(1, page as u64 + 1, sort.clone(), None, None)
+                .get_events(1, page as u64 + 1, sort, None, None)
                 .await
                 .unwrap();
             assert_eq!(&rows[0].id, expected_id);
         }
     }
     assert!(manager
-        .get_events(100, u64::MAX, None, None, None)
+        .get_events(100, u64::MAX, EventSort::default(), None, None)
         .await
         .is_err());
     assert!(manager
-        .get_events(1, i64::MAX as u64 + 2, None, None, None)
+        .get_events(1, i64::MAX as u64 + 2, EventSort::default(), None, None)
         .await
         .is_err());
 }

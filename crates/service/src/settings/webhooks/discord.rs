@@ -1,4 +1,29 @@
-use super::{transport, EventType, WebhookBatch};
+//! Discord - Discord Webhook
+//!
+//! Sends a message to a Discord Webhook on events
+//!
+//! # Example
+//!
+//! ```yml
+//! webhooks:
+//!   my_discord:
+//!     type: discord
+//!     url: "https://discord.com/api/webhooks/..."
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! webhooks:
+//!   my_discord:
+//!     type: discord
+//!     avatar_url: "https://example.com/avatar.png"
+//!     username: "autopulse"
+//! ```
+//!
+//! See [`DiscordWebhook`] for all options
+
+use super::{transport, EventType, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use serde::{de::Error as _, Deserialize, Serialize};
 
@@ -152,10 +177,7 @@ impl DiscordWebhook {
         format!("{}...", &message[..cut])
     }
 
-    fn generate_json(
-        &self,
-        batch: &[(EventType, Option<String>, Vec<String>)],
-    ) -> DiscordEmbedContent {
+    fn generate_json(&self, batch: &[WebhookEvent]) -> DiscordEmbedContent {
         let mut content = DiscordEmbedContent {
             username: self
                 .username
@@ -170,7 +192,12 @@ impl DiscordWebhook {
             allowed_mentions: None,
         };
 
-        for (event, trigger, files) in batch {
+        for WebhookEvent {
+            event,
+            trigger,
+            files,
+        } in batch
+        {
             let timestamp = chrono::Utc::now().to_rfc3339();
 
             let color = match event {
@@ -210,7 +237,6 @@ impl DiscordWebhook {
                 },
                 DiscordEmbedField {
                     name: "Files".to_string(),
-                    // value: files.join("\n"),
                     value: Self::truncate_message(files.join("\n"), 1024),
                 },
             ];
@@ -235,7 +261,7 @@ impl DiscordWebhook {
         let mut include_here = false;
         let mut include_everyone = false;
         let event_kinds: std::collections::HashSet<&EventType> =
-            batch.iter().map(|(e, _, _)| e).collect();
+            batch.iter().map(|item| &item.event).collect();
         for mention in &self.mentions {
             let matches =
                 mention.on.is_empty() || mention.on.iter().any(|e| event_kinds.contains(e));
@@ -352,6 +378,14 @@ mod tests {
 
     use super::super::EventType;
 
+    fn event(event: EventType, file: &str) -> WebhookEvent {
+        WebhookEvent {
+            event,
+            trigger: None,
+            files: vec![file.to_string()],
+        }
+    }
+
     fn role(id: &str) -> MentionTarget {
         MentionTarget::Tagged(TaggedMention::Role(id.to_string()))
     }
@@ -390,7 +424,7 @@ mod tests {
             username: None,
             mentions: vec![],
         };
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         assert!(payload.content.is_none());
         assert!(payload.allowed_mentions.is_none());
     }
@@ -398,7 +432,7 @@ mod tests {
     #[test]
     fn content_pings_role_for_matching_event() {
         let w = webhook_with_mentions();
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         assert_eq!(payload.content.as_deref(), Some("<@&111>"));
         let am = payload.allowed_mentions.expect("allowed_mentions set");
         assert_eq!(am.roles, vec!["111".to_string()]);
@@ -408,7 +442,7 @@ mod tests {
     #[test]
     fn content_does_not_ping_for_unrelated_event() {
         let w = webhook_with_mentions();
-        let payload = w.generate_json(&[(EventType::New, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::New, "/a")]);
         assert!(payload.content.is_none());
         assert!(payload.allowed_mentions.is_none());
     }
@@ -417,8 +451,8 @@ mod tests {
     fn content_deduplicates_roles_across_batch() {
         let w = webhook_with_mentions();
         let payload = w.generate_json(&[
-            (EventType::Failed, None, vec!["/a".to_string()]),
-            (EventType::HashMismatch, None, vec!["/b".to_string()]),
+            event(EventType::Failed, "/a"),
+            event(EventType::HashMismatch, "/b"),
         ]);
         // Role 222 subscribes to both events; only one mention should appear.
         assert_eq!(payload.content.as_deref(), Some("<@&222>"));
@@ -434,7 +468,7 @@ mod tests {
             username: None,
             mentions: vec![mention(vec![HERE], vec![EventType::Processed])],
         };
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         let content = payload.content.expect("content set");
         assert!(content.contains("@here"), "content was {content:?}");
         let am = payload.allowed_mentions.expect("allowed_mentions set");
@@ -453,7 +487,7 @@ mod tests {
             username: None,
             mentions: vec![mention(vec![EVERYONE], vec![EventType::Failed])],
         };
-        let payload = w.generate_json(&[(EventType::Failed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Failed, "/a")]);
         let content = payload.content.expect("content set");
         assert!(content.contains("@everyone"), "content was {content:?}");
         let am = payload.allowed_mentions.expect("allowed_mentions set");
@@ -472,7 +506,7 @@ mod tests {
             username: None,
             mentions: vec![mention(vec![user("999")], vec![EventType::Processed])],
         };
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         assert_eq!(payload.content.as_deref(), Some("<@999>"));
         let am = payload.allowed_mentions.expect("allowed_mentions set");
         assert_eq!(am.users, vec!["999".to_string()]);
@@ -491,8 +525,8 @@ mod tests {
             )],
         };
         let payload = w.generate_json(&[
-            (EventType::Failed, None, vec!["/a".to_string()]),
-            (EventType::HashMismatch, None, vec!["/b".to_string()]),
+            event(EventType::Failed, "/a"),
+            event(EventType::HashMismatch, "/b"),
         ]);
         assert_eq!(payload.content.as_deref(), Some("<@42>"));
     }
@@ -508,7 +542,7 @@ mod tests {
                 vec![EventType::Failed],
             )],
         };
-        let payload = w.generate_json(&[(EventType::Failed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Failed, "/a")]);
         // Render order: users -> roles -> @here -> @everyone, regardless of config order.
         assert_eq!(
             payload.content.as_deref(),
@@ -531,7 +565,7 @@ mod tests {
                 vec![EventType::Processed],
             )],
         };
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         let content = payload.content.expect("content set");
         assert!(content.contains("<@&111>"), "content was {content:?}");
         assert!(content.contains("<@&222>"), "content was {content:?}");
@@ -550,7 +584,7 @@ mod tests {
                 vec![EventType::Processed],
             )],
         };
-        let payload = w.generate_json(&[(EventType::Processed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Processed, "/a")]);
         assert_eq!(payload.content.as_deref(), Some("<@&111>"));
     }
 
@@ -628,7 +662,7 @@ mod tests {
             username: None,
             mentions: vec![mention(vec![role("111")], vec![])],
         };
-        let payload = w.generate_json(&[(EventType::New, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::New, "/a")]);
         assert_eq!(payload.content.as_deref(), Some("<@&111>"));
         let am = payload.allowed_mentions.expect("allowed_mentions set");
         assert_eq!(am.roles, vec!["111".to_string()]);
@@ -642,7 +676,7 @@ mod tests {
             username: None,
             mentions: vec![mention(vec![HERE], vec![])],
         };
-        let payload = w.generate_json(&[(EventType::New, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::New, "/a")]);
         let content = payload.content.expect("content set");
         assert!(content.contains("@here"), "content was {content:?}");
         let am = payload.allowed_mentions.expect("allowed_mentions set");
@@ -664,7 +698,7 @@ mod tests {
                 mention(vec![role("222")], vec![EventType::Failed]),
             ],
         };
-        let payload = w.generate_json(&[(EventType::Failed, None, vec!["/a".to_string()])]);
+        let payload = w.generate_json(&[event(EventType::Failed, "/a")]);
         let content = payload.content.expect("content set");
         assert!(content.contains("<@&111>"), "content was {content:?}");
         assert!(content.contains("<@&222>"), "content was {content:?}");

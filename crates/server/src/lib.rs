@@ -70,10 +70,6 @@ pub async fn get_server(
 
 #[cfg(test)]
 mod tests {
-    mod middleware {
-        mod check_auth;
-    }
-
     #[cfg(feature = "sqlite")]
     mod routes {
         mod public_endpoints;

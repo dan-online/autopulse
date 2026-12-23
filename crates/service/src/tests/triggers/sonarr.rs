@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::{settings::triggers::sonarr::SonarrRequest, settings::triggers::TriggerRequest};
 
     #[test]
@@ -36,9 +37,8 @@ mod tests {
             assert_eq!(series.path, "/TV/Westworld");
             assert_eq!(
                 sonarr_request.paths(),
-                vec![(
-                    "/TV/Westworld/Season 2/Westworld.S02E01.mkv".to_string(),
-                    false
+                vec![ScanPath::removed(
+                    "/TV/Westworld/Season 2/Westworld.S02E01.mkv".to_string()
                 )]
             );
         } else {
@@ -81,29 +81,17 @@ mod tests {
             assert_eq!(
                 sonarr_request.paths(),
                 vec![
-                    (
-                        "/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string(),
-                        false
+                    ScanPath::removed("/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string()),
+                    ScanPath::existing(
+                        "/TV/Westworld [imdb:tt0475784]/Season 1/Westworld.S01E01.mkv".to_string()
                     ),
-                    (
-                        "/TV/Westworld [imdb:tt0475784]/Season 1/Westworld.S01E01.mkv".to_string(),
-                        true
+                    ScanPath::removed("/TV/Westworld/Season 1/Westworld.S01E02.mkv".to_string()),
+                    ScanPath::existing(
+                        "/TV/Westworld [imdb:tt0475784]/Season 1/Westworld.S01E02.mkv".to_string()
                     ),
-                    (
-                        "/TV/Westworld/Season 1/Westworld.S01E02.mkv".to_string(),
-                        false
-                    ),
-                    (
-                        "/TV/Westworld [imdb:tt0475784]/Season 1/Westworld.S01E02.mkv".to_string(),
-                        true
-                    ),
-                    (
-                        "/TV/Westworld/Season 2/Westworld.S01E02.mkv".to_string(),
-                        false
-                    ),
-                    (
-                        "/TV/Westworld [imdb:tt0475784]/Season 2/Westworld.S02E01.mkv".to_string(),
-                        true
+                    ScanPath::removed("/TV/Westworld/Season 2/Westworld.S01E02.mkv".to_string()),
+                    ScanPath::existing(
+                        "/TV/Westworld [imdb:tt0475784]/Season 2/Westworld.S02E01.mkv".to_string()
                     )
                 ]
             );
@@ -127,7 +115,7 @@ mod tests {
             assert_eq!(series.path, "/TV/Westworld");
             assert_eq!(
                 sonarr_request.paths(),
-                vec![("/TV/Westworld".to_string(), false)]
+                vec![ScanPath::removed("/TV/Westworld".to_string())]
             );
         } else {
             panic!("Unexpected variant");
@@ -161,9 +149,8 @@ mod tests {
             assert_eq!(series.path, "/TV/Westworld");
             assert_eq!(
                 sonarr_request.paths(),
-                vec![(
-                    "/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string(),
-                    true
+                vec![ScanPath::existing(
+                    "/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string()
                 )]
             );
         } else {
@@ -199,14 +186,8 @@ mod tests {
             assert_eq!(
                 sonarr_request.paths(),
                 vec![
-                    (
-                        "/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string(),
-                        true
-                    ),
-                    (
-                        "/TV/Westworld/Season 1/Westworld.S01E02.mkv".to_string(),
-                        true
-                    )
+                    ScanPath::existing("/TV/Westworld/Season 1/Westworld.S01E01.mkv".to_string()),
+                    ScanPath::existing("/TV/Westworld/Season 1/Westworld.S01E02.mkv".to_string())
                 ]
             );
         } else {

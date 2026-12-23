@@ -1,8 +1,21 @@
+//! `FileFlows` - `FileFlows` target
+//!
+//! This target is used to process a file in `FileFlows`
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   fileflows:
+//!     type: fileflows
+//!     url: http://localhost:5000
+//! ```
+//!
+//! See [`FileFlows`] for all options
+
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use anyhow::Context;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
@@ -16,16 +29,12 @@ use tracing::{debug, error, trace};
 pub struct FileFlows {
     /// URL to the `FileFlows` server
     pub url: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Hash, Debug)]
@@ -44,13 +53,6 @@ struct FileFlowsLibrary {
     path: Option<String>,
     flow: Option<FileFlowsFlow>,
 }
-
-// #[derive(Serialize)]
-// #[doc(hidden)]
-// #[serde(rename_all = "PascalCase")]
-// struct FileFlowsRescanLibraryRequest {
-//     uids: Vec<String>,
-// }
 
 #[derive(Serialize, Debug)]
 #[doc(hidden)]
@@ -105,10 +107,7 @@ fn path_in_library(path: &str, library_path: &str) -> bool {
 
 impl FileFlows {
     fn get_client(&self) -> anyhow::Result<reqwest::Client> {
-        self.request
-            .client_builder(header::HeaderMap::new())
-            .build()
-            .map_err(Into::into)
+        self.request.client(header::HeaderMap::new())
     }
 
     async fn get_libraries(&self) -> anyhow::Result<Vec<FileFlowsLibrary>> {
@@ -130,7 +129,7 @@ impl FileFlows {
 
         let url = get_url(&self.url)?.join("api/library-file/search")?;
         let req = FileFlowsSearchRequest {
-            path: ev.get_path(&self.rewrite),
+            path: ev.get_path(&self.options.rewrite),
             limit: 1,
         };
 
@@ -170,49 +169,15 @@ impl FileFlows {
 
         let req = FileFlowsManuallyAddRequest {
             flow_uid: flow.uid.clone(),
-            files: files.iter().map(|ev| ev.get_path(&self.rewrite)).collect(),
+            files: files
+                .iter()
+                .map(|ev| ev.get_path(&self.options.rewrite))
+                .collect(),
             custom_variables: HashMap::new(),
         };
 
         client.post(url).json(&req).perform().await.map(|_| ())
     }
-
-    // async fn rescan_library(&self, libraries: &FileFlowsLibrary) -> anyhow::Result<()> {
-    //     let client = self.get_client()?;
-
-    //     let url = get_url(&self.url)?.join("/api/library/rescan")?;
-
-    //     let req = FileFlowsRescanLibraryRequest {
-    //         uids: vec![libraries.uid.clone()],
-    //     };
-
-    //     let res = client.put(url.to_string()).json(&req).send().await?;
-
-    //     if res.status().is_success() {
-    //         Ok(())
-    //     } else {
-    //         let body = res.text().await?;
-    //         Err(anyhow::anyhow!("failed to send rescan: {}", body))
-    //     }
-    // }
-
-    // No longer in fileflows..
-    // async fn scan(&self, ev: &ScanEvent, library: &FileFlowsLibrary) -> anyhow::Result<()> {
-    //     let client = self.get_client()?;
-
-    //     let mut url = get_url(&self.url)?.join("/api/library-file/process-file")?;
-
-    //     url.query_pairs_mut().append_pair("filename", &ev.file_path);
-
-    //     let res = client.post(url.to_string()).send().await?;
-
-    //     if res.status().is_success() {
-    //         Ok(())
-    //     } else {
-    //         let body = res.text().await?;
-    //         Err(anyhow::anyhow!("failed to send scan: {}", body))
-    //     }
-    // }
 }
 
 impl TargetProcess for FileFlows {
@@ -229,7 +194,7 @@ impl TargetProcess for FileFlows {
             let files = evs
                 .iter()
                 .filter_map(|ev| {
-                    let event_path = ev.get_path(&self.rewrite);
+                    let event_path = ev.get_path(&self.options.rewrite);
                     let library_path = library.path.as_deref()?;
 
                     path_in_library(&event_path, library_path).then_some(*ev)
@@ -256,7 +221,7 @@ impl TargetProcess for FileFlows {
             let mut library_files = HashMap::new();
 
             for ev in evs {
-                let event_path = ev.get_path(&self.rewrite);
+                let event_path = ev.get_path(&self.options.rewrite);
                 if RuntimePath::new(&event_path).is_directory() {
                     succeeded.push(ev.id.clone());
                     continue;
@@ -295,7 +260,7 @@ impl TargetProcess for FileFlows {
                 {
                     Ok(()) => {
                         for (ev, _) in &processed {
-                            debug!("reprocessed file: {}", ev.get_path(&self.rewrite));
+                            debug!("reprocessed file: {}", ev.get_path(&self.options.rewrite));
                         }
                         succeeded.extend(processed.iter().map(|(ev, _)| ev.id.clone()));
                     }
@@ -313,7 +278,10 @@ impl TargetProcess for FileFlows {
                 {
                     Ok(()) => {
                         for (ev, _) in &not_processed {
-                            debug!("manually added file: {}", ev.get_path(&self.rewrite));
+                            debug!(
+                                "manually added file: {}",
+                                ev.get_path(&self.options.rewrite)
+                            );
                         }
                         succeeded.extend(not_processed.iter().map(|(ev, _)| ev.id.clone()));
                     }

@@ -1,4 +1,20 @@
-use super::{transport, EventType, WebhookBatch};
+//! Hookshot - Matrix Hookshot inbound webhook
+//!
+//! Sends a Matrix Hookshot-compatible JSON body with `text`, generated `html`,
+//! and an optional `username`
+//!
+//! # Example
+//!
+//! ```yml
+//! webhooks:
+//!   my_hookshot:
+//!     type: hookshot
+//!     url: "https://matrix.example.com/_matrix/hookshot/webhook/..."
+//! ```
+//!
+//! See [`HookshotWebhook`] for all options
+
+use super::{transport, WebhookBatch, WebhookEvent};
 use autopulse_utils::sify;
 use html_escape::encode_text;
 use serde::{Deserialize, Serialize};
@@ -19,8 +35,14 @@ pub struct HookshotWebhook {
 }
 
 impl HookshotWebhook {
-    fn summary_line(event: &EventType, trigger: Option<&str>, files: &[String]) -> String {
-        trigger.map_or_else(
+    fn summary_line(
+        WebhookEvent {
+            event,
+            trigger,
+            files,
+        }: &WebhookEvent,
+    ) -> String {
+        trigger.as_ref().map_or_else(
             || {
                 format!(
                     "[{event}] - {} file{} {}",
@@ -47,9 +69,9 @@ impl HookshotWebhook {
             .unwrap_or_else(|| "autopulse".to_string());
         let sections = batch
             .iter()
-            .map(|(event, trigger, files)| {
-                let summary = Self::summary_line(event, trigger.as_deref(), files);
-                let files = files.join("\n");
+            .map(|item| {
+                let summary = Self::summary_line(item);
+                let files = item.files.join("\n");
 
                 format!("{summary}\n{files}")
             })
@@ -57,10 +79,11 @@ impl HookshotWebhook {
         let text = sections.join("\n\n");
         let html = batch
             .iter()
-            .map(|(event, trigger, files)| {
-                let raw_summary = Self::summary_line(event, trigger.as_deref(), files);
+            .map(|item| {
+                let raw_summary = Self::summary_line(item);
                 let summary = encode_text(&raw_summary);
-                let files = files
+                let files = item
+                    .files
                     .iter()
                     .map(|file| format!("<li><code>{}</code></li>", encode_text(file)))
                     .collect::<Vec<_>>()
@@ -95,20 +118,21 @@ impl HookshotWebhook {
 
 #[cfg(test)]
 mod tests {
+    use super::super::EventType;
     use super::*;
 
     fn sample_batch() -> WebhookBatch {
         vec![
-            (
-                EventType::Processed,
-                Some("sonarr".to_string()),
-                vec!["/media/tv/show-01.mkv".to_string()],
-            ),
-            (
-                EventType::Failed,
-                None,
-                vec!["/media/movies/movie-01.mkv".to_string()],
-            ),
+            WebhookEvent {
+                event: EventType::Processed,
+                trigger: Some("sonarr".to_string()),
+                files: vec!["/media/tv/show-01.mkv".to_string()],
+            },
+            WebhookEvent {
+                event: EventType::Failed,
+                trigger: None,
+                files: vec!["/media/movies/movie-01.mkv".to_string()],
+            },
         ]
     }
 
@@ -134,14 +158,14 @@ mod tests {
 
     #[test]
     fn html_entities_in_filenames_are_escaped() {
-        let batch: WebhookBatch = vec![(
-            EventType::Processed,
-            Some("sonarr".to_string()),
-            vec![
+        let batch: WebhookBatch = vec![WebhookEvent {
+            event: EventType::Processed,
+            trigger: Some("sonarr".to_string()),
+            files: vec![
                 r#"/media/tv/<script>alert("xss")</script>.mkv"#.to_string(),
                 "/media/tv/Tom & Jerry's Show.mkv".to_string(),
             ],
-        )];
+        }];
 
         let webhook = HookshotWebhook {
             url: "https://example.com/hook".to_string(),

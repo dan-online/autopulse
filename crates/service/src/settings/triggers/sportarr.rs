@@ -1,46 +1,44 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
-use crate::settings::timer::{EventTimers, Timer};
-use crate::settings::triggers::{TriggerConfig, TriggerRequest};
+//! Sportarr - Sportarr trigger
+//!
+//! This trigger is used to process a file from Sportarr
+//!
+//! # Example
+//!
+//! ```yml
+//! triggers:
+//!   my_sportarr:
+//!     type: sportarr
+//! ```
+//!
+//! or
+//!
+//! ```yml
+//! triggers:
+//!   my_sportarr:
+//!     type: sportarr
+//!     rewrite:
+//!       from: "/downloads"
+//!       to: "/sports"
+//!     timer:
+//!       wait: 30
+//!     excludes: [ "ignored_target" ]
+//! ```
+//!
+//! See [`Sportarr`] for all options
+
+use crate::settings::options::TriggerOptions;
+use crate::settings::timer::EventTimers;
+use crate::settings::triggers::{ScanPath, TriggerRequest};
 use autopulse_utils::join_path;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Sportarr {
-    /// Rewrite path
-    pub rewrite: Option<Rewrite>,
-    /// Timer settings
-    pub timer: Option<Timer>,
-    /// Targets to ignore
-    #[serde(default)]
-    pub excludes: Vec<String>,
-    /// Path filter matched against the rewritten file path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// Event-specific timers
     pub event_timers: Option<EventTimers>,
-}
-
-impl TriggerConfig for Sportarr {
-    fn rewrite(&self) -> Option<&Rewrite> {
-        self.rewrite.as_ref()
-    }
-
-    fn timer(&self) -> Option<&Timer> {
-        self.timer.as_ref()
-    }
-
-    fn excludes(&self) -> &Vec<String> {
-        &self.excludes
-    }
-
-    fn filter(&self) -> &PathFilter {
-        &self.filter
-    }
-
-    fn event_timers(&self) -> Option<&EventTimers> {
-        self.event_timers.as_ref()
-    }
+    /// Options every trigger accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TriggerOptions,
 }
 
 #[derive(Deserialize, Clone)]
@@ -60,11 +58,9 @@ pub struct Series {
 }
 
 #[derive(Deserialize, Clone)]
-#[serde(tag = "eventType")]
+#[serde(tag = "eventType", rename_all_fields = "camelCase")]
 #[doc(hidden)]
 pub enum SportarrRequest {
-    #[serde(rename = "Download")]
-    #[serde(rename_all = "camelCase")]
     Download {
         episode_file: Option<EpisodeFile>,
         #[serde(default)]
@@ -74,21 +70,18 @@ pub enum SportarrRequest {
         series: Series,
     },
     /// Rename webhooks identify the batch by `series.path`; rescan that directory.
-    #[serde(rename = "Rename")]
-    #[serde(rename_all = "camelCase")]
-    Rename { series: Series },
-    #[serde(rename = "SeriesDelete")]
-    #[serde(rename_all = "camelCase")]
-    SeriesDelete { series: Series },
+    Rename {
+        series: Series,
+    },
+    SeriesDelete {
+        series: Series,
+    },
     /// Sportarr uses plural `deletedFiles`, unlike Sonarr's `episodeFile`.
-    #[serde(rename = "EpisodeFileDelete")]
-    #[serde(rename_all = "camelCase")]
     EpisodeFileDelete {
         #[serde(default)]
         deleted_files: Vec<EpisodeFile>,
         series: Series,
     },
-    #[serde(rename = "Test")]
     Test,
     #[serde(other)]
     Other,
@@ -99,7 +92,7 @@ impl TriggerRequest for SportarrRequest {
         serde_json::from_value(json).map_err(|e| anyhow::anyhow!(e))
     }
 
-    fn paths(&self) -> Vec<(String, bool)> {
+    fn paths(&self) -> Vec<ScanPath> {
         match self {
             Self::EpisodeFileDelete {
                 deleted_files,
@@ -111,44 +104,41 @@ impl TriggerRequest for SportarrRequest {
 
                 deleted_files
                     .iter()
-                    .map(|f| (join_path(series_path, &f.relative_path), false))
+                    .map(|f| ScanPath::removed(join_path(series_path, &f.relative_path)))
                     .collect()
             }
             Self::Rename { series } => series
                 .path
                 .clone()
-                .map(|path| vec![(path, true)])
-                .unwrap_or_default(),
+                .map(ScanPath::existing)
+                .into_iter()
+                .collect(),
             Self::SeriesDelete { series } => series
                 .path
                 .clone()
-                .map(|path| vec![(path, false)])
-                .unwrap_or_default(),
+                .map(ScanPath::removed)
+                .into_iter()
+                .collect(),
             Self::Download {
                 episode_file,
                 episode_files,
                 series,
                 deleted_files,
             } => {
-                let mut paths: Vec<(String, bool)> = vec![];
-
                 let Some(series_path) = series.path.as_ref() else {
-                    return paths;
+                    return vec![];
                 };
 
-                if let Some(ef) = episode_file {
-                    paths.push((join_path(series_path, &ef.relative_path), true));
-                }
-
-                for ef in episode_files {
-                    paths.push((join_path(series_path, &ef.relative_path), true));
-                }
-
-                for file in deleted_files {
-                    paths.push((join_path(series_path, &file.relative_path), false));
-                }
-
-                paths
+                episode_file
+                    .iter()
+                    .chain(episode_files)
+                    .map(|file| ScanPath::existing(join_path(series_path, &file.relative_path)))
+                    .chain(
+                        deleted_files.iter().map(|file| {
+                            ScanPath::removed(join_path(series_path, &file.relative_path))
+                        }),
+                    )
+                    .collect()
             }
             Self::Test | Self::Other => vec![],
         }

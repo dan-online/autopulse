@@ -1,5 +1,6 @@
 use super::runner::PulseRunner;
 
+use crate::event_sort::{EventSort, SortColumn};
 use crate::settings::triggers::Trigger;
 use crate::settings::webhooks::{EventType, WebhookManager};
 use crate::settings::Settings;
@@ -15,7 +16,7 @@ use autopulse_database::{
         self, BoolExpressionMethods, EscapeExpressionMethods, ExpressionMethods, OptionalExtension,
         QueryDsl, RunQueryDsl, SelectableHelper, TextExpressionMethods,
     },
-    models::{FoundStatus, NewScanEvent, ScanEvent},
+    models::{FoundStatus, NewScanEvent, ProcessStatus, ScanEvent},
     schema::scan_events::{dsl::scan_events, process_status},
 };
 use notify_debouncer_full::notify;
@@ -146,26 +147,28 @@ impl PulseManager {
         let updated = self
             .database(move |conn| {
                 let now = chrono::Utc::now().naive_utc();
-                diesel::update(
-                    scan_events
-                        .find(&ev_id)
-                        .filter(process_status.eq_any(["complete", "failed", "retry"])),
-                )
+                diesel::update(scan_events.find(&ev_id).filter(process_status.eq_any([
+                    ProcessStatus::Complete,
+                    ProcessStatus::Failed,
+                    ProcessStatus::Retry,
+                ])))
                 .set((
-                    process_status.eq("retry"),
+                    process_status.eq(ProcessStatus::Retry),
                     next_retry_at.eq(diesel::dsl::case_when::<_, _, Nullable<Timestamp>>(
-                        process_status.ne("retry").or(next_retry_at.gt(now)),
+                        process_status
+                            .ne(ProcessStatus::Retry)
+                            .or(next_retry_at.gt(now)),
                         Some(now),
                     )
                     .otherwise(next_retry_at)),
                     updated_at.eq(now),
                     targets_hit.eq(diesel::dsl::case_when::<_, _, Text>(
-                        process_status.eq("complete"),
+                        process_status.eq(ProcessStatus::Complete),
                         "",
                     )
                     .otherwise(targets_hit)),
                     processed_at.eq(diesel::dsl::case_when::<_, _, Nullable<Timestamp>>(
-                        process_status.eq("complete"),
+                        process_status.eq(ProcessStatus::Complete),
                         None::<chrono::NaiveDateTime>,
                     )
                     .otherwise(processed_at)),
@@ -229,7 +232,7 @@ impl PulseManager {
     /// Total matching rows for pagination (independent of LIMIT/OFFSET).
     pub async fn count_events(
         &self,
-        status: Option<String>,
+        status: Option<ProcessStatus>,
         search: Option<String>,
     ) -> anyhow::Result<i64> {
         self.database(move |conn| {
@@ -253,8 +256,8 @@ impl PulseManager {
         &self,
         mut limit: u8,
         page: u64,
-        sort: Option<String>,
-        status: Option<String>,
+        sort: EventSort,
+        status: Option<ProcessStatus>,
         search: Option<String>,
     ) -> anyhow::Result<Vec<ScanEvent>> {
         self.database(move |conn| {
@@ -269,44 +272,25 @@ impl PulseManager {
                 limit = 100;
             }
 
-            if let Some(mut sort) = sort {
-                let mut direction = "desc";
-
-                if sort.starts_with('-') {
-                    direction = "asc";
-                    sort = sort[1..].to_string();
-                }
-
-                if direction == "asc" {
-                    query = match sort.as_str() {
-                        "id" => query.order(id.asc()),
-                        "file_path" => query.order(file_path.asc()),
-                        "process_status" => query.order(process_status.asc()),
-                        "event_source" => query.order(event_source.asc()),
-                        "created_at" => query.order(created_at.asc()),
-                        "updated_at" => query.order(updated_at.asc()),
-                        _ => {
-                            return Err(anyhow::anyhow!("invalid sort field"));
-                        }
-                    };
-                    query = query.then_order_by(id.asc());
-                } else {
-                    query = match sort.as_str() {
-                        "id" => query.order(id.desc()),
-                        "file_path" => query.order(file_path.desc()),
-                        "process_status" => query.order(process_status.desc()),
-                        "event_source" => query.order(event_source.desc()),
-                        "created_at" => query.order(created_at.desc()),
-                        "updated_at" => query.order(updated_at.desc()),
-                        _ => {
-                            return Err(anyhow::anyhow!("invalid sort field"));
-                        }
-                    };
-                    query = query.then_order_by(id.desc());
-                }
-            } else {
-                query = query.order((created_at.desc(), id.desc()));
+            // A macro because every Diesel column is its own type. The id breaks ties,
+            // so that pages never overlap.
+            macro_rules! order_by {
+                ($column:expr) => {
+                    if sort.ascending {
+                        query.order(($column.asc(), id.asc()))
+                    } else {
+                        query.order(($column.desc(), id.desc()))
+                    }
+                };
             }
+            query = match sort.column {
+                SortColumn::Id => order_by!(id),
+                SortColumn::FilePath => order_by!(file_path),
+                SortColumn::ProcessStatus => order_by!(process_status),
+                SortColumn::EventSource => order_by!(event_source),
+                SortColumn::CreatedAt => order_by!(created_at),
+                SortColumn::UpdatedAt => order_by!(updated_at),
+            };
 
             if let Some(search) = search {
                 let escaped = escape_like_pattern(&search.to_lowercase());
@@ -384,6 +368,7 @@ impl PulseManager {
         for (name, trigger) in settings.triggers.clone() {
             if let Trigger::Notify(service) = trigger {
                 let timer = service
+                    .options
                     .timer
                     .clone()
                     .unwrap_or_default()
@@ -423,7 +408,7 @@ impl PulseManager {
                     event_source: name.clone(),
                     file_path: path.clone(),
                     can_process: when_process,
-                    found_status: FoundStatus::Found.into(),
+                    found_status: FoundStatus::Found,
                     ..Default::default()
                 };
 

@@ -1,6 +1,42 @@
+//! Plex - Plex target
+//!
+//! This target is used to scan a file in Plex
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//!     refresh: true
+//!     analyze: true
+//!     empty_trash: true
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_plex:
+//!     type: plex
+//!     url: http://localhost:32400
+//!     token: "<PLEX_TOKEN>"
+//!     debounce:
+//!       wait: 60 # scan a folder once, after 60 seconds without new files
+//! ```
+//!
+//! See [`Plex`] for all options
+
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use anyhow::Context;
@@ -33,21 +69,17 @@ pub struct Plex {
     /// and logged (default: 100)
     #[serde(default = "default_empty_trash_max_items")]
     pub empty_trash_max_items: usize,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
     /// Seconds a folder must go without new files before this target processes it (default: 0)
     ///
     /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
     /// files that keep arriving keep the folder waiting.
     pub debounce: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -60,17 +92,8 @@ pub struct Media {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Part {
-    // pub id: i64,
     pub key: String,
-    // pub duration: Option<i64>,
     pub file: String,
-    // pub size: i64,
-    // pub audio_profile: Option<String>,
-    // pub container: Option<String>,
-    // pub video_profile: Option<String>,
-    // pub has_thumbnail: Option<String>,
-    // pub has64bit_offsets: Option<bool>,
-    // pub optimized_for_streaming: Option<bool>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -231,10 +254,7 @@ impl Plex {
         headers.insert("X-Plex-Token", self.token.parse()?);
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn libraries(&self) -> anyhow::Result<Vec<Library>> {
@@ -314,7 +334,6 @@ impl Plex {
 
     async fn search_items(&self, _library: &Library, path: &str) -> anyhow::Result<Vec<Metadata>> {
         let client = self.get_client()?;
-        // let mut url = get_url(&self.url)?.join(&format!("library/sections/{}/all", library.key))?;
 
         let mut results = vec![];
 
@@ -337,7 +356,6 @@ impl Plex {
             trace!("searching for item with term: {}", search_term);
 
             url.query_pairs_mut()
-                // .append_pair("title", search_term.as_str());
                 .append_pair("query", search_term.as_str());
 
             let res = client.get(url).perform().await?;
@@ -406,43 +424,6 @@ impl Plex {
         results.dedup_by_key(|item| item.key.clone());
 
         Ok(results)
-    }
-
-    async fn _get_items(&self, library: &Library, path: &str) -> anyhow::Result<Vec<Metadata>> {
-        let client = self.get_client()?;
-        let url = get_url(&self.url)?.join(&format!("library/sections/{}/all", library.key))?;
-
-        let res = client.get(url).perform().await?;
-
-        let lib: LibraryResponse = res.json().await?;
-
-        let mut parts = vec![];
-
-        // TODO: Reduce the amount of data needed to be searched
-        for item in lib.media_container.metadata.unwrap_or_default() {
-            match item.t.as_str() {
-                "show" => {
-                    let episodes = self.get_episodes(&item.key).await?;
-
-                    for episode in episodes.media_container.metadata.unwrap_or_default() {
-                        if let Some(media) = &episode.media {
-                            if has_matching_media(media, path) {
-                                parts.push(episode.clone());
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    if let Some(media) = &item.media {
-                        if has_matching_media(media, path) {
-                            parts.push(item.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(parts)
     }
 
     async fn refresh_item(&self, key: &str) -> anyhow::Result<()> {
@@ -544,7 +525,7 @@ impl TargetProcess for Plex {
         for ev in evs {
             let succeeded_entry = succeeded.entry(ev.id.clone()).or_insert(true);
 
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
             let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
             if matched_libraries.is_empty() {
@@ -710,10 +691,8 @@ mod tests {
             analyze: false,
             empty_trash: false,
             empty_trash_max_items: 100,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
         }
     }
@@ -756,10 +735,8 @@ mod tests {
             analyze: false,
             empty_trash: false,
             empty_trash_max_items: 100,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
         };
 

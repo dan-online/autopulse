@@ -1,7 +1,21 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+//! Sonarr - Sonarr target
+//!
+//! This target is used to refresh/rescan a series in Sonarr
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   sonarr:
+//!     type: sonarr
+//!     url: http://localhost:8989
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Sonarr`] for all options
+
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
@@ -17,16 +31,12 @@ pub struct Sonarr {
     pub url: String,
     /// API token for the Sonarr server
     pub token: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Deserialize, Debug)]
@@ -63,10 +73,7 @@ impl Sonarr {
         headers.insert("X-Api-Key", self.token.parse()?);
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn get_series(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<(i64, Vec<String>)>> {
@@ -79,7 +86,7 @@ impl Sonarr {
         let series = res.json::<Vec<SonarrSeries>>().await?;
 
         for ev in evs {
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
 
             if let Some(series_id) = matching_series_id(&ev_path, &series) {
                 to_be_refreshed

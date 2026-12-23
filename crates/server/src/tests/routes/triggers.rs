@@ -7,6 +7,7 @@ use actix_web::{
 use actix_web_httpauth::extractors::basic;
 use autopulse_database::conn::{get_conn, get_pool};
 use autopulse_service::manager::PulseManager;
+use autopulse_service::settings::options::TriggerOptions;
 use autopulse_service::settings::triggers::autoscan::Autoscan;
 use autopulse_service::settings::triggers::Trigger;
 use autopulse_service::settings::Settings;
@@ -37,8 +38,10 @@ fn test_manager() -> PulseManager {
     settings.triggers.insert(
         "a_train".to_string(),
         Trigger::Autoscan(Autoscan {
-            rewrite: Some(rewrite("/downloads", "/media")),
-            ..Default::default()
+            options: TriggerOptions {
+                rewrite: Some(rewrite("/downloads", "/media")),
+                ..Default::default()
+            },
         }),
     );
     settings.triggers.insert(

@@ -1,7 +1,21 @@
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+//! Radarr - Radarr target
+//!
+//! This target is used to refresh/rescan a movie in Radarr
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   radarr:
+//!     type: radarr
+//!     url: http://localhost:7878
+//!     token: "<API_KEY>"
+//! ```
+//!
+//! See [`Radarr`] for all options
+
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
-use crate::settings::timer::Timer;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::{get_url, RuntimePath};
 use reqwest::header;
@@ -17,16 +31,12 @@ pub struct Radarr {
     pub url: String,
     /// API token for the Radarr server
     pub token: String,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 #[derive(Deserialize, Debug)]
@@ -63,13 +73,11 @@ impl Radarr {
         headers.insert("X-Api-Key", self.token.parse()?);
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
-    async fn get_movies(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<i64>> {
+    /// The ids of the events for each movie they belong to; events without a movie are left out.
+    async fn get_movies(&self, evs: &[&ScanEvent]) -> anyhow::Result<HashMap<i64, Vec<String>>> {
         let client = self.get_client()?;
 
         let url = get_url(&self.url)?.join("api/v3/movie")?;
@@ -80,21 +88,23 @@ impl Radarr {
         let movies = res.json::<Vec<RadarrMovie>>().await?;
 
         for ev in evs {
-            let ev_path = ev.get_path(&self.rewrite);
+            let ev_path = ev.get_path(&self.options.rewrite);
 
             if let Some(movie_id) = matching_movie_id(&ev_path, &movies) {
                 to_be_refreshed
                     .entry(movie_id)
                     .or_default()
                     .push(ev.id.clone());
+            } else {
+                error!("no movie found for '{ev_path}'");
             }
         }
 
-        // TODO: per-movie commands would let us isolate partial failures,
-        // but the serial-POST cost on large imports outweighs that today.
-        Ok(to_be_refreshed.into_keys().collect())
+        Ok(to_be_refreshed)
     }
 
+    // TODO: per-movie commands would let us isolate partial failures,
+    // but the serial-POST cost on large imports outweighs that today.
     async fn refresh_movies(&self, movie_ids: Vec<i64>) -> anyhow::Result<()> {
         let client = self.get_client()?;
         let url = get_url(&self.url)?.join("api/v3/command")?;
@@ -106,20 +116,17 @@ impl Radarr {
 
 impl TargetProcess for Radarr {
     async fn process(&self, evs: &[&ScanEvent]) -> anyhow::Result<Vec<String>> {
-        let mut succeeded = Vec::new();
-
         let movies = self.get_movies(evs).await?;
 
-        match self.refresh_movies(movies).await {
-            Ok(()) => {
-                succeeded.extend(evs.iter().map(|ev| ev.id.clone()));
-            }
-            Err(e) => {
-                error!("failed to refresh movies: {e}");
-            }
+        // Radarr refreshes its whole library when it is sent no movie ids.
+        if movies.is_empty() {
+            return Ok(Vec::new());
         }
 
-        Ok(succeeded)
+        self.refresh_movies(movies.keys().copied().collect())
+            .await?;
+
+        Ok(movies.into_values().flatten().collect())
     }
 }
 

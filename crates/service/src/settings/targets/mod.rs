@@ -1,220 +1,21 @@
-/// Audiobookshelf - Audiobookshelf target
-///
-/// This target is used to send a file to the Audiobookshelf watcher
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   audiobookshelf:
-///     type: audiobookshelf
-///     url: http://localhost:13378
-///     token: "<API_KEY>"
-/// ```
-///
-/// See [`Audiobookshelf`] for all options
 pub mod audiobookshelf;
-/// Autopulse - Autopulse target
-///
-/// This target is used to process a file in another instance of Autopulse
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   autopulse:
-///     type: autopulse
-///     url: http://localhost:2875
-///     auth:
-///       username: "admin"
-///       password: "password"
-/// ```
-/// or
-/// ```yml
-/// targets:
-///   autopulse:
-///     type: autopulse
-///     url: http://localhost:2875
-///     auth:
-///       username: "admin"
-///       password: "password"
-///     trigger: "other"
-/// ```
-///
-/// See [`Autopulse`] for all options
 pub mod autopulse;
-/// Command - Command target
-///
-/// This target is used to run a command to process a file
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   list:
-///     type: command
-///     raw: "echo $FILE_PATH >> list.log"
-/// ```
-///
-/// or
-///
-/// ```yml
-/// targets:
-///   list:
-///     type: command
-///     path: "/path/to/script.sh"
-/// ```
-///
-/// See [`Command`] for all options
 pub mod command;
-/// Emby - Emby/Jellyfin/Silo target
-///
-/// This target is used to refresh/scan a file in Emby/Jellyfin, or scan a file in Silo
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   my_jellyfin:
-///     type: jellyfin
-///     url: http://localhost:8096
-///     token: "<API_KEY>"
-///     # refresh_metadata: false # To disable metadata refresh
-/// ```
-/// or
-/// ```yml
-/// targets:
-///   my_emby:
-///     type: emby
-///     url: http://localhost:8096
-///     token: "<API_KEY>"
-///     # refresh_metadata: false # To disable metadata refresh
-///     # metadata_refresh_mode: "validation_only" # To change metadata refresh mode
-///     # replace_all_metadata: false # To only fill in missing metadata and images on refresh
-/// ```
-///
-/// or
-/// ```yml
-/// targets:
-///   my_silo:
-///     type: silo
-///     url: http://localhost:8096 # Silo's Jellyfin-compatible port, not its web port
-///     token: "sa_<ADMIN_API_KEY>"
-/// ```
-///
-/// Silo has no item refresh endpoint, so it always scans and ignores the metadata options.
-///
-/// See [`Emby`] for all options
 #[doc(alias("jellyfin", "silo"))]
 pub mod emby;
-/// `FileFlows` - `FileFlows` target
-///
-/// This target is used to process a file in `FileFlows`
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   fileflows:
-///     type: fileflows
-///     url: http://localhost:5000
-/// ```
-///
-/// See [`FileFlows`] for all options
 pub mod fileflows;
-/// Plex - Plex target
-///
-/// This target is used to scan a file in Plex
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   my_plex:
-///     type: plex
-///     url: http://localhost:32400
-///     token: "<PLEX_TOKEN>"
-/// ```
-/// or
-/// ```yml
-/// targets:
-///   my_plex:
-///     type: plex
-///     url: http://localhost:32400
-///     token: "<PLEX_TOKEN>"
-///     refresh: true
-///     analyze: true
-///     empty_trash: true
-/// ```
-/// or
-/// ```yml
-/// targets:
-///   my_plex:
-///     type: plex
-///     url: http://localhost:32400
-///     token: "<PLEX_TOKEN>"
-///     debounce:
-///       wait: 60 # scan a folder once, after 60 seconds without new files
-/// ```
-///
-/// See [`Plex`] for all options
 pub mod plex;
-/// Radarr - Radarr target
-///
-/// This target is used to refresh/rescan a movie in Radarr
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   radarr:
-///     type: radarr
-///     url: http://localhost:7878
-///     token: "<API_KEY>"
-/// ```
-///
-/// See [`Radarr`] for all options
 pub mod radarr;
-/// Sonarr - Sonarr target
-///
-/// This target is used to refresh/rescan a series in Sonarr
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   sonarr:
-///     type: sonarr
-///     url: http://localhost:8989
-///     token: "<API_KEY>"
-/// ```
-///
-/// See [`Sonarr`] for all options
 pub mod sonarr;
-/// Tdarr - Tdarr target
-///
-/// This target is used to process a file in Tdarr
-///
-/// # Example
-///
-/// ```yml
-/// targets:
-///   tdarr:
-///     type: tdarr
-///     url: http://localhost:8265
-///     db_id: "<LIBRARY_ID>"
-/// ```
-///
-/// See [`Tdarr`] for all options
 pub mod tdarr;
 
-use crate::settings::{path_filter::PathFilter, rewrite::Rewrite, timer::Timer};
+use crate::settings::{options::TargetOptions, timer::Timer};
 use audiobookshelf::Audiobookshelf;
 use autopulse_database::models::ScanEvent;
 use autopulse_utils::RuntimePath;
 use reqwest::{header, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 use {
     autopulse::Autopulse, command::Command, emby::Emby, fileflows::FileFlows, plex::Plex,
     radarr::Radarr, sonarr::Sonarr, tdarr::Tdarr,
@@ -248,17 +49,33 @@ pub struct Request {
     /// Custom headers to include in requests
     #[serde(default)]
     pub headers: HashMap<String, String>,
+
+    /// Kept so that requests to the same server share their connections.
+    #[serde(skip)]
+    client: OnceLock<reqwest::Client>,
 }
 
 impl Request {
     /// Default timeout in seconds
     pub const DEFAULT_TIMEOUT: u64 = 10;
 
+    /// The target's HTTP client, built on the first call.
+    ///
+    /// Later calls ignore `headers`: a target sends the same ones for as long as it is configured.
+    pub fn client(&self, headers: header::HeaderMap) -> anyhow::Result<reqwest::Client> {
+        if let Some(client) = self.client.get() {
+            return Ok(client.clone());
+        }
+
+        let client = self.client_builder(headers).build()?;
+        Ok(self.client.get_or_init(|| client).clone())
+    }
+
     /// Returns a pre-configured reqwest ClientBuilder with insecure, timeout, and header settings.
     ///
     /// Custom headers from the request config are merged into the provided headers.
     /// Existing headers (e.g., auth tokens) are not overwritten by custom headers.
-    pub fn client_builder(&self, mut headers: header::HeaderMap) -> reqwest::ClientBuilder {
+    fn client_builder(&self, mut headers: header::HeaderMap) -> reqwest::ClientBuilder {
         for (key, value) in &self.headers {
             match (
                 header::HeaderName::from_bytes(key.as_bytes()),
@@ -285,22 +102,6 @@ impl Request {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TargetType {
-    Plex,
-    Jellyfin,
-    Emby,
-    Tdarr,
-    Sonarr,
-    Radarr,
-    Command,
-    FileFlows,
-    Autopulse,
-    Audiobookshelf,
-    Silo,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Target {
@@ -318,17 +119,17 @@ pub enum Target {
 }
 
 impl Target {
-    pub fn timer(&self) -> Option<&Timer> {
+    pub fn options(&self) -> &TargetOptions {
         match self {
-            Self::Plex(t) => t.timer.as_ref(),
-            Self::Tdarr(t) => t.timer.as_ref(),
-            Self::Sonarr(t) => t.timer.as_ref(),
-            Self::Radarr(t) => t.timer.as_ref(),
-            Self::Command(t) => t.timer.as_ref(),
-            Self::FileFlows(t) => t.timer.as_ref(),
-            Self::Autopulse(t) => t.timer.as_ref(),
-            Self::Audiobookshelf(t) => t.timer.as_ref(),
-            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => t.timer.as_ref(),
+            Self::Plex(t) => &t.options,
+            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.options,
+            Self::Tdarr(t) => &t.options,
+            Self::Sonarr(t) => &t.options,
+            Self::Radarr(t) => &t.options,
+            Self::Command(t) => &t.options,
+            Self::FileFlows(t) => &t.options,
+            Self::Autopulse(t) => &t.options,
+            Self::Audiobookshelf(t) => &t.options,
         }
     }
 
@@ -342,7 +143,7 @@ impl Target {
 
     /// The folder holding the event's file, as this target sees it.
     pub fn folder(&self, ev: &ScanEvent) -> String {
-        let path = ev.get_path(self.rewrite());
+        let path = ev.get_path(&self.options().rewrite);
         RuntimePath::new(&path)
             .parent_or_self()
             .as_str()
@@ -350,36 +151,8 @@ impl Target {
     }
 
     pub fn should_process_event(&self, ev: &ScanEvent) -> bool {
-        let path = ev.get_path(self.rewrite());
-        self.filter().allows(&path)
-    }
-
-    fn rewrite(&self) -> &Option<Rewrite> {
-        match self {
-            Self::Plex(t) => &t.rewrite,
-            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.rewrite,
-            Self::Tdarr(t) => &t.rewrite,
-            Self::Sonarr(t) => &t.rewrite,
-            Self::Radarr(t) => &t.rewrite,
-            Self::Command(t) => &t.rewrite,
-            Self::FileFlows(t) => &t.rewrite,
-            Self::Autopulse(t) => &t.rewrite,
-            Self::Audiobookshelf(t) => &t.rewrite,
-        }
-    }
-
-    fn filter(&self) -> &PathFilter {
-        match self {
-            Self::Plex(t) => &t.filter,
-            Self::Jellyfin(t) | Self::Emby(t) | Self::Silo(t) => &t.filter,
-            Self::Tdarr(t) => &t.filter,
-            Self::Sonarr(t) => &t.filter,
-            Self::Radarr(t) => &t.filter,
-            Self::Command(t) => &t.filter,
-            Self::FileFlows(t) => &t.filter,
-            Self::Autopulse(t) => &t.filter,
-            Self::Audiobookshelf(t) => &t.filter,
-        }
+        let path = ev.get_path(&self.options().rewrite);
+        self.options().filter.allows(&path)
     }
 }
 

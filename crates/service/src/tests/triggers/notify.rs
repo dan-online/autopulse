@@ -13,14 +13,11 @@ mod tests {
     fn test_notifier(path: &std::path::Path, debounce_secs: u64) -> Notify {
         Notify {
             paths: vec![path.to_string_lossy().to_string()],
-            rewrite: None,
             recursive: None,
-            excludes: vec![],
-            filter: Default::default(),
             filters: None,
-            timer: Default::default(),
             backend: Default::default(),
             debounce: Some(debounce_secs),
+            options: Default::default(),
         }
     }
 

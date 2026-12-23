@@ -1,6 +1,44 @@
+//! Emby - Emby/Jellyfin/Silo target
+//!
+//! This target is used to refresh/scan a file in Emby/Jellyfin, or scan a file in Silo
+//!
+//! # Example
+//!
+//! ```yml
+//! targets:
+//!   my_jellyfin:
+//!     type: jellyfin
+//!     url: http://localhost:8096
+//!     token: "<API_KEY>"
+//!     # refresh_metadata: false # To disable metadata refresh
+//! ```
+//! or
+//! ```yml
+//! targets:
+//!   my_emby:
+//!     type: emby
+//!     url: http://localhost:8096
+//!     token: "<API_KEY>"
+//!     # refresh_metadata: false # To disable metadata refresh
+//!     # metadata_refresh_mode: "validation_only" # To change metadata refresh mode
+//!     # replace_all_metadata: false # To only fill in missing metadata and images on refresh
+//! ```
+//!
+//! or
+//! ```yml
+//! targets:
+//!   my_silo:
+//!     type: silo
+//!     url: http://localhost:8096 # Silo's Jellyfin-compatible port, not its web port
+//!     token: "sa_<ADMIN_API_KEY>"
+//! ```
+//!
+//! Silo has no item refresh endpoint, so it always scans and ignores the metadata options.
+//!
+//! See [`Emby`] for all options
+
 use super::{Request, RequestBuilderPerform};
-use crate::settings::path_filter::PathFilter;
-use crate::settings::rewrite::Rewrite;
+use crate::settings::options::TargetOptions;
 use crate::settings::targets::TargetProcess;
 use crate::settings::timer::Timer;
 use anyhow::Context;
@@ -45,24 +83,20 @@ pub struct Emby {
     /// Only applies when `metadata_refresh_mode` is `full_refresh`.
     #[serde(default)]
     pub replace_all_images: bool,
-    /// Rewrite path for the file
-    pub rewrite: Option<Rewrite>,
-    /// Seconds this target waits after the trigger's own wait (default: 0)
-    pub timer: Option<Timer>,
     /// Seconds a folder must go without new files before this target processes it (default: 0)
     ///
     /// Runs alongside `timer`, so the longer of the two applies. There is no upper limit:
     /// files that keep arriving keep the folder waiting.
     pub debounce: Option<Timer>,
-    /// Path filter matched against the target-rewritten path.
-    #[serde(default)]
-    pub filter: PathFilter,
     /// HTTP request options
     #[serde(default)]
     pub request: Request,
     /// How library locations are compared to incoming paths. Default `case_sensitive`.
     #[serde(default)]
     pub path_match: PathMatch,
+    /// Options every target accepts, set next to the ones above
+    #[serde(flatten)]
+    pub options: TargetOptions,
 }
 
 /// How library locations are compared to incoming paths.
@@ -150,10 +184,7 @@ impl Emby {
         );
         headers.insert("Accept", "application/json".parse()?);
 
-        self.request
-            .client_builder(headers)
-            .build()
-            .map_err(Into::into)
+        self.request.client(headers)
     }
 
     async fn libraries(&self) -> anyhow::Result<Vec<Library>> {
@@ -190,51 +221,6 @@ impl Emby {
         }
     }
 
-    async fn _get_item(&self, library: &Library, path: &str) -> anyhow::Result<Option<Item>> {
-        let client = self.get_client()?;
-        let mut url = get_url(&self.url)?.join("Items")?;
-
-        url.query_pairs_mut().append_pair("Recursive", "true");
-        url.query_pairs_mut().append_pair("Fields", "Path");
-        url.query_pairs_mut().append_pair("EnableImages", "false");
-        if let Some(collection_type) = &library.collection_type {
-            url.query_pairs_mut().append_pair(
-                "IncludeItemTypes",
-                match collection_type.as_str() {
-                    "tvshows" => "Episode",
-                    "books" => "Book",
-                    "music" => "Audio",
-                    "movie" => "VideoFile,Movie",
-                    _ => "",
-                },
-            );
-        }
-        url.query_pairs_mut()
-            .append_pair("ParentId", &library.item_id);
-        url.query_pairs_mut()
-            .append_pair("EnableTotalRecordCount", "false");
-
-        let res = client.get(url).perform().await?;
-
-        // Possibly unneeded unless we can use streams
-        let bytes = res.bytes().await?;
-
-        let mut json_reader = JsonStreamReader::new(Cursor::new(bytes));
-
-        json_reader.seek_to(&json_path!["Items"])?;
-        json_reader.begin_array()?;
-
-        while json_reader.has_next()? {
-            let item: Item = json_reader.deserialize_next()?;
-
-            if item.path == Some(path.to_owned()) {
-                return Ok(Some(item));
-            }
-        }
-
-        Ok(None)
-    }
-
     fn fetch_items(
         &self,
         library: &Library,
@@ -264,7 +250,7 @@ impl Emby {
                     "tvshows" => "Episode",
                     "books" => "Book",
                     "music" => "Audio",
-                    "movie" => "VideoFile,Movie",
+                    "movies" => "VideoFile,Movie",
                     _ => "",
                 },
             );
@@ -326,7 +312,7 @@ impl Emby {
         while let Some(item) = rx.recv().await {
             if let Some(ev) = events
                 .iter()
-                .find(|ev| item.path == Some(ev.get_path(&self.rewrite)))
+                .find(|ev| item.path == Some(ev.get_path(&self.options.rewrite)))
             {
                 found_in_library.push((*ev, item.clone()));
                 not_found_in_library.retain(|&e| e.id != ev.id);
@@ -367,7 +353,7 @@ impl Emby {
         let updates = ev
             .iter()
             .map(|ev| UpdateRequest {
-                path: ev.get_path(&self.rewrite),
+                path: ev.get_path(&self.options.rewrite),
                 update_type: "Modified".to_string(),
             })
             .collect();
@@ -423,7 +409,7 @@ impl TargetProcess for Emby {
 
         if self.refresh_metadata {
             for ev in evs {
-                let ev_path = ev.get_path(&self.rewrite);
+                let ev_path = ev.get_path(&self.options.rewrite);
 
                 let matched_libraries = self.get_libraries(&libraries, &ev_path);
 
@@ -521,10 +507,8 @@ mod tests {
             refresh_metadata: true,
             replace_all_metadata: true,
             replace_all_images: false,
-            rewrite: None,
-            timer: None,
             debounce: None,
-            filter: PathFilter::default(),
+            options: TargetOptions::default(),
             request: Request::default(),
             path_match: PathMatch::default(),
         }

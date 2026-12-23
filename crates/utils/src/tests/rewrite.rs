@@ -75,7 +75,7 @@ mod tests {
         let json = r#"{"from": "/testing", "to": "/production"}"#;
         let rewrite: Rewrite = serde_json::from_str(json).unwrap();
         assert_eq!(rewrite.rewrites.len(), 1);
-        assert_eq!(rewrite.rewrites[0].from, "/testing");
+        assert_eq!(rewrite.rewrites[0].from.as_str(), "/testing");
         assert_eq!(rewrite.rewrites[0].to, "/production");
     }
 
@@ -90,9 +90,16 @@ mod tests {
         let rewrite: Rewrite = serde_json::from_str(json).unwrap();
 
         assert_eq!(rewrite.rewrites.len(), 2);
-        assert_eq!(rewrite.rewrites[0].from, "/testing");
+        assert_eq!(rewrite.rewrites[0].from.as_str(), "/testing");
         assert_eq!(rewrite.rewrites[0].to, "/production");
-        assert_eq!(rewrite.rewrites[1].from, "^/old/path/(.*)$");
+        assert_eq!(rewrite.rewrites[1].from.as_str(), "^/old/path/(.*)$");
         assert_eq!(rewrite.rewrites[1].to, "/new/path/$1");
+    }
+
+    #[test]
+    fn invalid_regex_is_named_in_the_error() {
+        let result = serde_json::from_str::<Rewrite>(r#"{"from": "[unclosed", "to": "/x"}"#);
+        let message = result.err().unwrap().to_string();
+        assert!(message.contains("invalid regex `[unclosed`"), "{message}");
     }
 }

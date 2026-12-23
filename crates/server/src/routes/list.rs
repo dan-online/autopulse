@@ -2,7 +2,8 @@ use crate::middleware::auth::AuthenticatedUser;
 use actix_web::web::{self, Data};
 use actix_web::{get, HttpResponse};
 use actix_web::{Responder, Result};
-use autopulse_service::manager::PulseManager;
+use autopulse_database::models::ProcessStatus;
+use autopulse_service::{event_sort::EventSort, manager::PulseManager};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -12,10 +13,10 @@ pub struct ListQuery {
     limit: u8,
     /// The page number to retrieve. (default: 1)
     page: u64,
-    /// The field to sort the results by. Can be one of `id`, `file_path`, `process_status`, `event_source`, `created_at`, or `updated_at`.
-    sort: Option<String>,
+    /// The field to sort the results by, descending unless prefixed with `-`. Can be one of `id`, `file_path`, `process_status`, `event_source`, `created_at`, or `updated_at`. (default: `created_at`)
+    sort: EventSort,
     /// Filter the scan events by process status. Can be one of `pending`, `complete`, `retry`, or `failed`.
-    status: Option<String>,
+    status: Option<ProcessStatus>,
     /// Filter the scan events by a search query.
     search: Option<String>,
 }
@@ -25,7 +26,7 @@ impl Default for ListQuery {
         Self {
             limit: 10,
             page: 1,
-            sort: None,
+            sort: EventSort::default(),
             status: None,
             search: None,
         }
@@ -42,8 +43,8 @@ pub async fn list(
         .get_events(
             query.limit,
             query.page,
-            query.sort.clone(),
-            query.status.clone(),
+            query.sort,
+            query.status,
             query.search.clone(),
         )
         .await;

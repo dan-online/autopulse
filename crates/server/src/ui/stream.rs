@@ -4,7 +4,7 @@ use actix_web::{
     web::{Data, Query},
     Responder,
 };
-use autopulse_database::models::ScanEvent;
+use autopulse_database::models::{ProcessStatus, ScanEvent};
 use autopulse_service::manager::{EventBroadcast, PulseManager};
 use serde::Deserialize;
 use std::{convert::Infallible, time::Duration};
@@ -13,11 +13,12 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
 use tokio_stream::StreamExt as _;
 
-use crate::ui::{auth::SessionUser, events_view};
+use crate::ui::{auth::SessionUser, events::status_filter, events_view};
 
 #[derive(Deserialize)]
 pub struct StreamQuery {
-    pub status: Option<String>,
+    #[serde(default, deserialize_with = "status_filter")]
+    pub status: Option<ProcessStatus>,
     pub search: Option<String>,
     /// Switches the stream to detail mode: emits only `event-row-{id}`
     /// frames matching this id; no list rows, no resync.
@@ -34,7 +35,7 @@ pub async fn events_stream(
     let rx = manager.subscribe();
     let base = manager.settings.app.base_path.clone();
     let detail_id = q.id.clone().filter(|s| !s.is_empty());
-    let status = q.status.clone().filter(|s| !s.is_empty());
+    let status = q.status;
     let search = q
         .search
         .clone()
@@ -52,13 +53,7 @@ pub async fn events_stream(
                 () = tx.closed() => return,
             };
             let Some(msg) = msg else { return };
-            let frames = build_frames(
-                &base,
-                msg,
-                status.as_deref(),
-                search.as_deref(),
-                detail_id.as_deref(),
-            );
+            let frames = build_frames(&base, msg, status, search.as_deref(), detail_id.as_deref());
             for frame in frames {
                 if tx.send(Ok(frame)).await.is_err() {
                     return;
@@ -73,7 +68,7 @@ pub async fn events_stream(
 fn build_frames(
     base: &str,
     msg: Result<EventBroadcast, BroadcastStreamRecvError>,
-    status: Option<&str>,
+    status: Option<ProcessStatus>,
     search_lower: Option<&str>,
     detail_id: Option<&str>,
 ) -> Vec<sse::Event> {
@@ -113,7 +108,11 @@ fn build_frames(
     }
 }
 
-fn matches_filter(ev: &ScanEvent, status: Option<&str>, search_lower: Option<&str>) -> bool {
+fn matches_filter(
+    ev: &ScanEvent,
+    status: Option<ProcessStatus>,
+    search_lower: Option<&str>,
+) -> bool {
     if status.is_some_and(|s| ev.process_status != s) {
         return false;
     }

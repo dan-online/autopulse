@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::settings::triggers::ScanPath;
     use crate::{
         settings::triggers::sportarr::SportarrRequest, settings::triggers::TriggerRequest,
     };
@@ -38,9 +39,8 @@ mod tests {
             assert_eq!(series.path.as_deref(), Some("/Sports/NFL/Season 2026"));
             assert_eq!(
                 sportarr_request.paths(),
-                vec![(
-                    "/Sports/NFL/Season 2026/NFL.2026.08.04.mkv".to_string(),
-                    true
+                vec![ScanPath::existing(
+                    "/Sports/NFL/Season 2026/NFL.2026.08.04.mkv".to_string()
                 )]
             );
         } else {
@@ -75,7 +75,7 @@ mod tests {
             assert_eq!(series.path.as_deref(), Some("/media/sports/NFL"));
             assert_eq!(
                 sportarr_request.paths(),
-                vec![("/media/sports/NFL".to_string(), true)]
+                vec![ScanPath::existing("/media/sports/NFL".to_string())]
             );
         } else {
             panic!("Unexpected variant");
@@ -147,8 +147,8 @@ mod tests {
             assert_eq!(
                 sportarr_request.paths(),
                 vec![
-                    ("/media/sports/NFL/file1.mkv".to_string(), false),
-                    ("/media/sports/NFL/file2.mkv".to_string(), false)
+                    ScanPath::removed("/media/sports/NFL/file1.mkv".to_string()),
+                    ScanPath::removed("/media/sports/NFL/file2.mkv".to_string())
                 ]
             );
         } else {
