@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Not cached: later releases cannot read a cache saved from this release's tag.
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -107,7 +107,7 @@ jobs:
       - name: Use Strawberry Perl for OpenSSL build
         run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl" >> "$GITHUB_ENV"
 
-      - uses: taiki-e/upload-rust-binary-action@65ac4638d8fc11a4a41e95fa01280518c70ceb78 # main
+      - uses: taiki-e/upload-rust-binary-action@9c415d4c67bf4e6c1b9887d871740f1a1414200d # main
         with:
           bin: autopulse
           target: x86_64-pc-windows-msvc
