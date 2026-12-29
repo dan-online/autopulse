@@ -3,10 +3,10 @@ mod tests {
     use crate::settings::triggers::notify::Notify;
     use autopulse_utils::generate_uuid;
     use notify_debouncer_full::notify::{
-        event::{AccessKind, AccessMode, CreateKind},
+        event::{AccessKind, AccessMode, CreateKind, RemoveKind},
         EventKind,
     };
-    use std::{env, fs::create_dir, io::Write, time::Duration};
+    use std::{env, fs::create_dir, io::Write, path::PathBuf, time::Duration};
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
@@ -19,6 +19,112 @@ mod tests {
             debounce: Some(debounce_secs),
             options: Default::default(),
         }
+    }
+
+    fn notifier_from(options: serde_json::Value) -> Notify {
+        let mut config = serde_json::json!({ "paths": ["/media"] });
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        serde_json::from_value(config).unwrap()
+    }
+
+    fn forwards(notifier: &Notify, path: &str, kind: EventKind) -> bool {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        notifier
+            .send_event(tx, Some(&PathBuf::from(path)), kind)
+            .unwrap();
+        rx.try_recv().is_ok()
+    }
+
+    #[test]
+    fn folder_removal_passes_include_patterns() {
+        let folder = EventKind::Remove(RemoveKind::Folder);
+        let unknown = EventKind::Remove(RemoveKind::Any);
+
+        for options in [
+            serde_json::json!({ "filter": { "include": ["\\.(mkv|mp4)$"] } }),
+            serde_json::json!({ "filters": ["\\.(mkv|mp4)$"] }),
+        ] {
+            let notifier = notifier_from(options);
+
+            assert!(forwards(&notifier, "/media/Movies/Film", folder));
+            assert!(forwards(&notifier, "/media/Movies/Film.2020", folder));
+            assert!(forwards(&notifier, r"D:\Media\Film (2020)", unknown));
+        }
+    }
+
+    #[test]
+    fn folder_removal_respects_exclude_patterns() {
+        let folder = EventKind::Remove(RemoveKind::Folder);
+        let notifier = notifier_from(serde_json::json!({
+            "filter": {
+                "include": ["\\.mkv$"],
+                "exclude": ["/samples/", "/Subs$", r"\\extras\\"]
+            }
+        }));
+
+        assert!(forwards(&notifier, "/media/Film", folder));
+        assert!(!forwards(&notifier, "/media/Film/samples", folder));
+        assert!(!forwards(&notifier, "/media/Film/Subs", folder));
+        assert!(!forwards(&notifier, r"D:\Media\extras", folder));
+    }
+
+    #[test]
+    fn include_patterns_still_drop_other_events() {
+        let include = serde_json::json!({ "include": ["\\.mkv$"] });
+        let notifier = notifier_from(serde_json::json!({ "filter": include }));
+
+        for (path, kind) in [
+            ("/media/Film/film.nfo", EventKind::Remove(RemoveKind::File)),
+            ("/media/Film/film.nfo", EventKind::Remove(RemoveKind::Any)),
+            ("/media/Film", EventKind::Remove(RemoveKind::Other)),
+            ("/media/Film", EventKind::Create(CreateKind::Folder)),
+        ] {
+            assert!(!forwards(&notifier, path, kind), "{path} {kind:?}");
+        }
+
+        let top_level_only =
+            notifier_from(serde_json::json!({ "filter": include, "recursive": false }));
+        assert!(!forwards(
+            &top_level_only,
+            "/media/Film",
+            EventKind::Remove(RemoveKind::Folder)
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_watcher_reports_deleted_folder_despite_file_filter() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("Film");
+        create_dir(&folder)?;
+        std::fs::write(folder.join("film.mkv"), b"video")?;
+
+        let mut notifier = test_notifier(dir.path(), 1);
+        notifier.options.filter = serde_json::from_value(serde_json::json!({
+            "include": ["\\.mkv$"]
+        }))?;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let watcher_task = tokio::spawn(async move { notifier.watcher(tx).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        std::fs::remove_dir_all(&folder)?;
+
+        let event = timeout(Duration::from_secs(5), rx.recv())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("watcher stopped"))?;
+        assert_eq!(
+            event,
+            (
+                folder.to_string_lossy().to_string(),
+                EventKind::Remove(RemoveKind::Folder)
+            )
+        );
+
+        watcher_task.abort();
+        Ok(())
     }
 
     // Only inotify reports a close after writing.
