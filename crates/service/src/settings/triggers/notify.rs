@@ -32,11 +32,11 @@
 //! See [`Notify`] for all options
 
 use crate::settings::options::TriggerOptions;
-use autopulse_utils::Pattern;
+use autopulse_utils::{Pattern, RuntimePath};
 use notify_debouncer_full::{
     new_debouncer_opt,
     notify::{
-        event::{AccessKind, AccessMode, ModifyKind, RenameMode},
+        event::{AccessKind, AccessMode, ModifyKind, RemoveKind, RenameMode},
         Config, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode,
     },
     Config as DebouncerConfig, DebounceEventResult, Debouncer, NoCache, RecommendedCache,
@@ -85,7 +85,7 @@ pub struct Notify {
     /// - `polling`: Uses a polling backend (useful for rclone/nfs/etc mounts), which will be extremely inefficient with a high number of files
     #[serde(default)]
     pub backend: NotifyBackendType,
-    /// Filter by regex
+    /// Filter by regex. Folder deletes skip this and `filter.include` when `recursive` is on
     pub filters: Option<Vec<Pattern>>,
 
     /// Debounce timeout in seconds (default: 2)
@@ -108,22 +108,37 @@ impl Notify {
 
         let mut path = path.unwrap().to_string_lossy().to_string();
 
-        if let Some(filters) = &self.filters {
-            if !filters.iter().any(|filter| filter.is_match(&path)) {
-                return Ok(());
-            }
-        }
+        let matches_filters = self
+            .filters
+            .as_ref()
+            .is_none_or(|filters| filters.iter().any(|filter| filter.is_match(&path)));
+        let removes_watched_folder = self.removes_watched_folder(&path, reason);
 
         if let Some(rewrite) = &self.options.rewrite {
             path = rewrite.rewrite_path(path);
         }
 
-        if !self.options.filter.allows(&path) {
+        let filter = &self.options.filter;
+        let allowed = (matches_filters && filter.allows(&path))
+            || (removes_watched_folder && !filter.excludes_folder(&path));
+
+        if !allowed {
             trace!("notify trigger filtered path '{path}'");
             return Ok(());
         }
 
         tx.send((path, reason)).map_err(|e| anyhow::anyhow!(e))
+    }
+
+    fn removes_watched_folder(&self, path: &str, reason: EventKind) -> bool {
+        let is_folder = match reason {
+            EventKind::Remove(RemoveKind::Folder) => true,
+            // Windows does not say whether it was a folder.
+            EventKind::Remove(RemoveKind::Any) => RuntimePath::new(path).is_directory(),
+            _ => false,
+        };
+
+        is_folder && self.recursive.unwrap_or(true)
     }
 
     pub fn async_watcher(

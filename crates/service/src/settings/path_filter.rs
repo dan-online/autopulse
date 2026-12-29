@@ -1,4 +1,4 @@
-use autopulse_utils::Pattern;
+use autopulse_utils::{Pattern, RuntimePath, RuntimePathFlavor};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -12,10 +12,24 @@ pub struct PathFilter {
 
 impl PathFilter {
     pub fn allows(&self, path: &str) -> bool {
-        let matches = |patterns: &[Pattern]| patterns.iter().any(|p| p.is_match(path));
-
-        (self.include.is_empty() || matches(&self.include)) && !matches(&self.exclude)
+        (self.include.is_empty() || matches_any(&self.include, path))
+            && !matches_any(&self.exclude, path)
     }
+
+    /// The trailing separator lets `/samples/` exclude the folder itself.
+    pub fn excludes_folder(&self, path: &str) -> bool {
+        let separator = match RuntimePath::new(path).flavor() {
+            RuntimePathFlavor::Unix => '/',
+            RuntimePathFlavor::Windows => '\\',
+        };
+
+        matches_any(&self.exclude, path)
+            || matches_any(&self.exclude, &format!("{path}{separator}"))
+    }
+}
+
+fn matches_any(patterns: &[Pattern], path: &str) -> bool {
+    patterns.iter().any(|pattern| pattern.is_match(path))
 }
 
 #[cfg(test)]
