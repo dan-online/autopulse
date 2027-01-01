@@ -10,7 +10,7 @@ use actix_web_httpauth::extractors::basic;
 use autopulse_service::manager::PulseManager;
 use routes::{
     config::config_template, index::hello, list::list, login::login, stats::stats, status::status,
-    triggers::trigger_get, triggers::trigger_post,
+    triggers,
 };
 
 pub mod routes;
@@ -45,8 +45,7 @@ pub async fn get_server(
                     .build(),
             )
             .service(hello)
-            .service(trigger_get)
-            .service(trigger_post)
+            .configure(triggers::configure)
             .service(status)
             .service(stats)
             .service(login)

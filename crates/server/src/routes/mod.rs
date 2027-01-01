@@ -83,6 +83,7 @@ pub mod login;
 /// - **401 Unauthorized**: Returned if the request is not authenticated.
 /// - **404 Not Found**: Returned if the trigger does not exist.
 /// - **400 Bad Request**: Returned if the request is invalid.
+/// - **413 Payload Too Large**: Returned if the request body is over 16 MiB.
 ///
 /// # Example:
 ///
