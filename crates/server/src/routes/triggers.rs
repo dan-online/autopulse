@@ -1,7 +1,7 @@
 use crate::middleware::auth::AuthenticatedUser;
 use actix_web::{
     get, post,
-    web::{Bytes, Data, Path, Query},
+    web::{Bytes, Data, Path, PayloadConfig, Query, ServiceConfig},
     HttpRequest, HttpResponse, Result,
 };
 use autopulse_database::models::{FoundStatus, NewScanEvent};
@@ -13,6 +13,15 @@ use autopulse_service::{
 use autopulse_utils::sify;
 use serde::Deserialize;
 use tracing::{debug, debug_span, error, info};
+
+// Big Sonarr renames go over the 256 KiB default.
+const MAX_WEBHOOK_BYTES: usize = 16 * 1024 * 1024;
+
+pub fn configure(cfg: &mut ServiceConfig) {
+    cfg.app_data(PayloadConfig::new(MAX_WEBHOOK_BYTES))
+        .service(trigger_get)
+        .service(trigger_post);
+}
 
 #[derive(Deserialize)]
 #[serde(untagged)]

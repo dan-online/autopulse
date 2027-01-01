@@ -1,4 +1,4 @@
-use crate::routes::triggers::{trigger_get, trigger_post};
+use crate::routes::triggers::{self, trigger_get, trigger_post};
 use actix_web::{
     test::{self, TestRequest},
     web::Data,
@@ -516,4 +516,52 @@ async fn tdarr_trigger_filters_original_path_after_rewrite_and_query_paths() {
     )
     .await;
     assert_eq!(response.status(), actix_web::http::StatusCode::NO_CONTENT);
+}
+
+#[actix_web::test]
+async fn webhook_trigger_accepts_rename_over_actix_default_limit() {
+    const ACTIX_DEFAULT_LIMIT: usize = 256 * 1024;
+    const RENAMED_FILES: usize = 400;
+
+    let app = test::init_service(
+        App::new()
+            .configure(triggers::configure)
+            .app_data(basic::Config::default().realm("Restricted area"))
+            .app_data(Data::new(test_manager())),
+    )
+    .await;
+
+    let title = "x".repeat(700);
+    let renamed_files: Vec<_> = (0..RENAMED_FILES)
+        .map(|i| {
+            serde_json::json!({
+                "previousPath": format!("/TV/Show/{i}.mkv"),
+                "relativePath": format!("{i} - {title}.mkv")
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "eventType": "Rename",
+        "series": { "path": "/TV/Show" },
+        "renamedEpisodeFiles": renamed_files
+    });
+    assert!(payload.to_string().len() > ACTIX_DEFAULT_LIMIT);
+
+    let response = test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/triggers/sonarr")
+            .insert_header(("Authorization", test_auth_header()))
+            .set_json(payload)
+            .to_request(),
+    )
+    .await;
+
+    assert_eq!(response.status(), actix_web::http::StatusCode::OK);
+    let events: Vec<serde_json::Value> = test::read_body_json(response).await;
+    assert_eq!(
+        events.len(),
+        RENAMED_FILES * 2,
+        "old and new path of every file"
+    );
 }
